@@ -22,7 +22,7 @@ let latestAuthorityState = null;
  *    而权威快照 (room:authority-state) 只在小屋启动时来一次 —— 之后没人再重画
  *    卡片, 名字就永远停在种子值上 (用户报: "男娃的名字一直是 Companion")。
  */
-let latestIdentityNames = { owner: "", companion: "" };
+let latestIdentityNames = { owner: "", companion: "", pet: "" };
 let noticeTimer = null;
 let buildMode = false;
 let serviceConnected = false;
@@ -275,6 +275,8 @@ window.addEventListener("room:identity-change", (event) => {
   const detail = event.detail || {};
   latestIdentityNames.owner = String(detail.ownerName || "");
   latestIdentityNames.companion = String(detail.companionName || "");
+  // 2026-12-13: 宠物也有自己的名字了 (以前它蹭 AI 角色的名字)
+  latestIdentityNames.pet = String(detail.petName || "");
   refreshCharacterCardNames();
 });
 window.addEventListener("room:service", (event) => {

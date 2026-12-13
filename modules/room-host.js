@@ -403,10 +403,11 @@
   // ---------------------------------------------------------------- 身份
 
   /**
-   * 小屋里两个角色头顶显示的名字 = PWA 上的角色名。
+   * 小屋里三个角色头顶显示的名字 = PWA 上的角色名。
    *
    * 「我」    → 这个会话里你用的昵称
    * 「AI 角色」→ 当前会话的角色名 (chat.name)
+   * 「宠物」  → 角色包里 roles.pet.displayName (渺渺)
    *
    * 但用户在「我的人物」设置页里改过名字的话, 以那边存的为准 (权威在 IndexedDB)。
    */
@@ -427,7 +428,21 @@
       ownerName = (nick && nick !== '{{user}}') ? nick : '用户';
     }
     if (chat && chat.name) companionName = String(chat.name);
-    return { owner: { name: ownerName }, companion: { name: companionName } };
+    // 2026-12-13: 宠物也有名字 —— 权威在「我的人物」设置页 (IndexedDB),
+    //   那边没存过就空着 (resolveIdentity 会用角色包里的默认名补上)。
+    return { owner: { name: ownerName }, companion: { name: companionName }, pet: { name: '' } };
+  }
+
+  /** 角色包里宠物那一行的默认名 (渺渺)。 */
+  async function defaultPetName() {
+    try {
+      if (global.RoomCharacterSpec && typeof global.RoomCharacterSpec.loadPack === 'function') {
+        var pk = await global.RoomCharacterSpec.loadPack();
+        var role = pk && pk.roles && pk.roles.pet;
+        if (role && role.displayName) return String(role.displayName);
+      }
+    } catch (e) { /* ignore */ }
+    return '';
   }
 
   async function resolveIdentity() {
@@ -437,15 +452,35 @@
         var saved = await global.RoomCharacterStore.getIdentity();
         if (saved && saved.ownerName) identity.owner.name = saved.ownerName;
         if (saved && saved.companionName) identity.companion.name = saved.companionName;
+        // 2026-12-13: 宠物名字独立 (以前没有这一项, 宠物蹭的是 AI 角色的名字)
+        if (saved && saved.petName) identity.pet.name = saved.petName;
       }
     } catch (e) { /* ignore */ }
+    // 2026-12-13: 宠物名字还没存过 → 用角色包里的默认名 (渺渺)。
+    //   ⚠️ 别让它空着发出去 —— 沙盒那边 applyNames 会把 displayName 覆盖成空/默认值,
+    //   宠物头顶就会显示成 "宠物" 而不是 "渺渺"。
+    if (!identity.pet.name) {
+      var fallback = await defaultPetName();
+      if (fallback) identity.pet.name = fallback;
+    }
     return identity;
   }
 
   function pushIdentity() {
     if (!frame) return;
+    // 2026-12-13: 名字可能刚被改过 (宠物改名 / AI 角色改名)
+    //   → 把缓存的宠物名扔掉, 下次 roomPetName() 重新问沙盒, 别拿旧的。
+    cachedPetName = '';
     resolveIdentity().then(function (identity) {
-      postToFrame({ type: 'room:command', id: 'room-identity', cmd: { kind: 'identity', owner: identity.owner, companion: identity.companion } });
+      postToFrame({
+        type: 'room:command', id: 'room-identity',
+        cmd: {
+          kind: 'identity',
+          owner: identity.owner,
+          companion: identity.companion,
+          pet: identity.pet,
+        },
+      });
     }).catch(function () { /* ignore */ });
   }
 
@@ -1098,7 +1133,28 @@
       notifyRoom(mention.petName + '这会儿没吭声。');
       return;
     }
+
+    // 2026-12-13: 用户让它去哪 → 它通过命令去 (走宠物 API, 不靠模型自由发挥)。
+    //   用户原话: 「或者用户在的时候让它去哪它通过命令去」
+    //   ⚠️ 气泡【先冒】, 命令【后走】 —— 反过来的话它先换房, 气泡就冒在空气里了。
+    var cmd = null;
+    try {
+      if (global.RoomPetProactive && typeof global.RoomPetProactive.parsePetCommand === 'function') {
+        var st2 = await requestCommand({ kind: 'state' }, 6000);
+        var hm2 = null;
+        try {
+          if (typeof global.gardenRoomHouseMap === 'function') hm2 = await global.gardenRoomHouseMap();
+        } catch (e) { hm2 = null; }
+        cmd = global.RoomPetProactive.parsePetCommand(
+          mention.body,
+          (st2 && st2.ok) ? st2.state : null,
+          hm2
+        );
+      }
+    } catch (e) { cmd = null; }
+
     // 它要是正在别的房间巡视, 这句话就没法冒在它头上 —— 说清楚, 免得你以为坏了
+    var inOtherRoom = false;
     try {
       var now = await requestCommand({ kind: 'state' }, 6000);
       var nowState = now && now.ok ? now.state : null;
@@ -1108,13 +1164,21 @@
       for (var ci = 0; ci < charsNow.length; ci++) {
         if (charsNow[ci] && charsNow[ci].id === 'pet') { petNow = charsNow[ci]; break; }
       }
-      if (petNow && sceneNow && (petNow.current_room || sceneNow) !== sceneNow) {
-        notifyRoom(mention.petName + '正在别的房间溜达，话写到聊天框里了。');
-        return;
-      }
+      if (petNow && sceneNow && (petNow.current_room || sceneNow) !== sceneNow) inOtherRoom = true;
     } catch (e) { /* ignore */ }
-    // 它的话: 淡黄白气泡 (沙盒里画) —— 不用再走 speakInRoom (那是男娃的粉白气泡)
-    requestCommand({ kind: 'say', who: 'petChat', text: reply }, 8000).catch(function () { /* ignore */ });
+    if (inOtherRoom) {
+      notifyRoom(mention.petName + '正在别的房间溜达，话写到聊天框里了。');
+    } else {
+      // 它的话: 淡黄白气泡 (沙盒里画) —— 不用再走 speakInRoom (那是男娃的粉白气泡)
+      requestCommand({ kind: 'say', who: 'petChat', text: reply }, 8000).catch(function () { /* ignore */ });
+    }
+
+    // 命令照走 —— 哪怕它这会儿在别的房间 (用户让它去哪儿它就去哪儿)
+    if (cmd) {
+      try {
+        await global.RoomPetProactive.runPetCommand(cmd);
+      } catch (e) { /* ignore */ }
+    }
   }
 
   /** 往小屋里喊一句话 (状态条)。 */

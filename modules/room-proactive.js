@@ -964,6 +964,40 @@ ${(p && p.houseMapText) || ''}
         }
       }
 
+      // ① 门禁【先查】: 主聊天在聊 → 这一轮不巡视 (force 也不绕)
+      //   【用户 2026-12-10】「主聊天在聊的时候停止巡视」「停止聊天五分钟就巡视」
+      //   → 人跟 AI 聊得正热闹的时候, 别在背后自己活动 (割裂感)。
+      //   → 聊完停够 chatPauseMin 分钟 (默认 5) 才恢复。
+      //
+      // 🔴 2026-12-13 用户原话 (这条把 12-10 那句「首跑不受聊天限制」推翻了):
+      //   「本来应该是, 男娃在主聊天停聊五分钟之后开始巡视, 之后每五分钟一次」
+      //   「倒是聊天还正在聊着聊着就来一条AI男娃的巡视播报」
+      //   → 以前 force (激活首跑) 【完全无视】门禁 → 每次 App 回到前台都硬播一条,
+      //     哪怕你正跟他聊着 → 这就是「聊着聊着就来一条」的根因。
+      //   → 现在 force 也不绕门禁: 聊着就跳过, 并且把「停聊满 5 分钟」那一刻排好,
+      //     到点自动补跑 (scheduleChatResume) —— 正好就是用户要的那条规格。
+      //
+      // ⚠️ 为什么放在「等小屋 ready」【前面】:
+      //   等 ready 最多要 60 秒 (waitForRoomReady)。聊天正聊着的时候干等 60 秒
+      //   纯属白等 (这一轮反正不会跑) —— 先把门禁判掉, 立刻返回。
+      // ⚠️ 但 force 分支还是要把小屋【拉起来】(ensureGardenRoom 顺手把 everOpened
+      //   置 true) —— 不然用户这次聊天期间 everOpened 一直是 false,
+      //   后面那些非 force 的巡视图「用户还没开过小屋」直接跳过 → 男娃就永远不巡视了。
+      const chat = currentChat();
+      if (!chat) {
+        console.log('[花园小屋] 没有当前会话, 跳过');
+        return null;
+      }
+      if (isMainChatBusy(chat, config)) {
+        console.log('[花园小屋] 主聊天在聊, 这一轮不巡视 (停聊 ' + config.chatPauseMin + ' 分钟后再巡)');
+        if (options.force && typeof window.ensureGardenRoom === 'function') {
+          try { window.ensureGardenRoom(); } catch (e) { /* ignore */ }
+        }
+        scheduleChatResume(chat, config);
+        return null;
+      }
+
+      // ② 小屋就绪检查
       // 【用户 2026-12-10 问卷选「全放开」】「打开就把小屋懒加载起来，等它 ready 再跑一次」
       //   everOpened / ready 都是内存里的标志 (room-host.js), PWA 被杀重开就归零 ——
       //   冷启动时「这次还没开过小屋」→ 以前首跑在 hasUsedGardenRoom 那关直接 return;
@@ -999,23 +1033,6 @@ ${(p && p.houseMapText) || ''}
         }
       }
 
-      const chat = currentChat();
-      if (!chat) {
-        console.log('[花园小屋] 没有当前会话, 跳过');
-        return null;
-      }
-
-      // 主聊天在聊 → 这一轮不巡视
-      //   【用户 2026-12-10】「主聊天在聊的时候停止巡视」「停止聊天五分钟就巡视」
-      //   → 人跟 AI 聊得正热闹的时候, 别在背后自己活动 (割裂感)。
-      //   → 聊完停够 chatPauseMin 分钟 (默认 5) 才恢复。
-      // 【用户 2026-12-10 追加】「PWA打开首跑不要受聊天限制，打开必须跑一次」
-      //   → force (激活首跑 / 手动触发) 无视门禁: 打开 App 就一定跑一次。
-      if (!options.force && isMainChatBusy(chat, config)) {
-        console.log('[花园小屋] 主聊天在聊, 这一轮不巡视 (停聊 ' + config.chatPauseMin + ' 分钟后再巡)');
-        scheduleChatResume(chat, config);
-        return null;
-      }
       // 真的开始跑了 → 之前排的停聊补跑作废 (免得跑完又补一次)
       clearChatResume();
 

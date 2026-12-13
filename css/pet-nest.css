@@ -1125,6 +1125,21 @@ dialog.pn-dialog {
   margin-right: 2px;
 }
 
+/* 2026-12-13: 宠物的【巡视播报】—— 它去哪儿了 + 干了什么。
+   跟它自己说的话 (pet-say-bubble) 分开看: 播报是「发生了什么」,
+   那句话是「它自己说的」。播报用更淡一点、斜体的底色。 */
+.message-wrapper.system-pat .pet-say-bubble.pet-patrol-bubble {
+  background: rgba(250, 246, 238, .86);
+  border-style: dashed;
+  border-color: rgba(122, 98, 62, .3);
+  color: #6b5847;
+  font-size: 13px;
+}
+
+.message-wrapper.system-pat .pet-patrol-bubble .pet-say-name {
+  color: #96754a;
+}
+
 /* 桌宠气泡：宠物说话时可能比较长，允许换行，别撑出屏幕 */
 #pn-desktop-pet-bubble.pn-say {
   white-space: normal;

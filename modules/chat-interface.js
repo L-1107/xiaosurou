@@ -1043,7 +1043,9 @@
       const wrapper = document.createElement('div');
       wrapper.className = 'message-wrapper system-pat pet-say-wrapper';
       const bubble = document.createElement('div');
-      bubble.className = 'message-bubble system-bubble pet-say-bubble';
+      bubble.className = 'message-bubble system-bubble pet-say-bubble'
+        // 2026-12-13: 巡视播报 (pet 去哪儿了) 跟它自己说的话分开一个样式
+        + (msg.patrol ? ' pet-patrol-bubble' : '');
       bubble.dataset.timestamp = msg.timestamp;
       const who = document.createElement('span');
       who.className = 'pet-say-name';

@@ -87,9 +87,11 @@
         return {
           ownerName: (rec && rec.ownerName) || '',
           companionName: (rec && rec.companionName) || '',
+          // 2026-12-13: 宠物有自己独立的名字 (以前蹭的是 companionName)
+          petName: (rec && rec.petName) || '',
         };
       })
-      .catch(function () { return { ownerName: '', companionName: '' }; });
+      .catch(function () { return { ownerName: '', companionName: '', petName: '' }; });
   }
 
   // ---------------------------------------------------------------- 覆盖贴图
@@ -170,21 +172,24 @@
   // 房间里两个角色头顶显示的名字 = PWA 上的角色名。
   // 权威存在 IndexedDB (RoomCharacterDB/meta), 宿主也会在改完名字时推一条
   // identity 命令过来 (比库里新) —— 两种来源都归一到这个形状。
-  var currentIdentity = { ownerName: '', companionName: '' };
+  var currentIdentity = { ownerName: '', companionName: '', petName: '' };
 
   function normalizeIdentity(raw) {
-    if (!raw) return { ownerName: '', companionName: '' };
+    if (!raw) return { ownerName: '', companionName: '', petName: '' };
     return {
       ownerName: String(raw.ownerName || (raw.owner && raw.owner.name) || '').trim(),
       companionName: String(raw.companionName || (raw.companion && raw.companion.name) || '').trim(),
+      // 2026-12-13: 宠物名字独立 —— 以前它跟 companionName 共用一个字段,
+      //   改一个两个都变 (用户原话: 「AI角色名和宠物角色名是绑定的」)。
+      petName: String(raw.petName || (raw.pet && raw.pet.name) || '').trim(),
     };
   }
 
   function applyNames(pack, identity) {
     var names = normalizeIdentity(identity);
-    // ⚠️ 角色 id 是 owner / companion, 名字字段叫 ownerName / companionName ——
-    //    这两个别搞混 (我第一版就是拿 ownerName 当角色 id 传给引擎, 结果名字没换上)。
-    var byRole = { owner: names.ownerName, companion: names.companionName };
+    // ⚠️ 角色 id 是 owner / companion / pet, 名字字段叫 ownerName / companionName / petName ——
+    //    这几个别搞混 (我第一版就是拿 ownerName 当角色 id 传给引擎, 结果名字没换上)。
+    var byRole = { owner: names.ownerName, companion: names.companionName, pet: names.petName };
     Object.keys(byRole).forEach(function (roleId) {
       var name = byRole[roleId];
       if (!name) return;
@@ -205,8 +210,8 @@
     var scene = global.__roomScene;
     var changed = false;
 
-    // ⚠️ 角色 id 是 owner / companion, 名字字段叫 ownerName / companionName。
-    var byRole = { owner: names.ownerName, companion: names.companionName };
+    // ⚠️ 角色 id 是 owner / companion / pet, 名字字段叫 ownerName / companionName / petName。
+    var byRole = { owner: names.ownerName, companion: names.companionName, pet: names.petName };
     Object.keys(byRole).forEach(function (roleId) {
       var name = byRole[roleId];
       if (!name) return;
@@ -241,7 +246,11 @@
     //    ("Companion" / "糖糖") 上, 哪怕头顶早就是用户自己的名字了。
     try {
       global.dispatchEvent(new CustomEvent('room:identity-change', {
-        detail: { ownerName: names.ownerName, companionName: names.companionName },
+        detail: {
+          ownerName: names.ownerName,
+          companionName: names.companionName,
+          petName: names.petName,
+        },
       }));
     } catch (e) { /* ignore */ }
   }
@@ -262,10 +271,12 @@
     var wrapped = function (state) {
       try {
         if (state && state.id) {
-          // state.id 是 owner / companion; currentIdentity 里叫 ownerName / companionName
+          // state.id 是 owner / companion / pet;
+          // currentIdentity 里叫 ownerName / companionName / petName
           var name = state.id === 'owner' ? currentIdentity.ownerName
             : state.id === 'companion' ? currentIdentity.companionName
-              : '';
+              : state.id === 'pet' ? currentIdentity.petName
+                : '';
           if (name) state.displayName = name;
         }
       } catch (e) { /* ignore */ }
@@ -296,7 +307,12 @@
     var identity = await readIdentity();
     currentIdentity = normalizeIdentity(identity);
 
-    var result = { replaced: 0, urls: [], ownerName: currentIdentity.ownerName, companionName: currentIdentity.companionName };
+    var result = {
+      replaced: 0, urls: [],
+      ownerName: currentIdentity.ownerName,
+      companionName: currentIdentity.companionName,
+      petName: currentIdentity.petName,
+    };
     if (Object.keys(frames).length) {
       var overridden = overrideFrames(pack, frames, runtime.actionPack);
       result.replaced = overridden.replaced;
@@ -305,9 +321,10 @@
     applyNames(pack, currentIdentity);
     applyNamesToScene(currentIdentity);
 
-    if (result.replaced || currentIdentity.ownerName || currentIdentity.companionName) {
+    if (result.replaced || currentIdentity.ownerName || currentIdentity.companionName || currentIdentity.petName) {
       console.log('[room-char] 已套用用户人物素材: 换掉 ' + result.replaced + ' 张,'
-        + '「' + (currentIdentity.ownerName || '我') + '」/「' + (currentIdentity.companionName || 'AI') + '」');
+        + '「' + (currentIdentity.ownerName || '我') + '」/「' + (currentIdentity.companionName || 'AI') + '」'
+        + '/「' + (currentIdentity.petName || '宠物') + '」');
     }
     return result;
   }

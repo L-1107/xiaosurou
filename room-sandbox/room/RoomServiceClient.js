@@ -487,14 +487,13 @@ export class RoomServiceClient {
     record.slot_id = null;
     this.scheduleSave();
 
-    // 2026-12-12: 宠物「渺渺」跟着用户走 —— 用户进门它也进门。
-    //   新房间没记过落点 -> 留空, 让场景用 initial-state 里的宠物种子位置建它。
-    const petRecord = this.ensureCharacterRecord("pet");
-    petRecord.room = targetRoom;
-    delete petRecord.positions[targetRoom];
-    petRecord.active_furniture_id = null;
-    petRecord.interaction = null;
-    petRecord.slot_id = null;
+    // 🔴 2026-12-13: 宠物【不再跟着用户走】。
+    //   用户原话: 「3是只要用户女娃和宠物同时出现在同一间房以后, 就绑定了,
+    //     用户去哪宠物就会出现在那间房, 要求是它自己决定它去哪, 跟用户不要绑定」
+    //   → 以前用户进门就把猫的记录改成那间房 —— 猫就永远跟着用户跑,
+    //     它自己想去花园/书房的巡视也就没意义了。
+    //   → 现在: 猫有自己唯一的房间 (current_room), 用户去哪它都不动。
+    //     它换房只有两条路: ① 自己巡视 (travelPet) ② 用户命令它去 (travelPet)。
 
     const snapshot = this.buildSnapshot();
     // capture=false: 现在场景还站在**旧房间**里, 采到的是旧坐标,
@@ -748,6 +747,12 @@ export class RoomServiceClient {
    *   travelCompanion 会 switchRoom (画面跟着换), 那是给"用户不在屋里"用的。
    *   petTravel 只改宠物自己记的房间: 用户正看着客厅, 猫自己溜去花园了 ——
    *   画面必须留在客厅, 只是猫不在了。
+   *
+   * 🔴 2026-12-13: 换房之前先【走到门口】。
+   *   用户原话: 「好像它是会巡视, 就是瞬移, 眨眼就不见了, 根本看不到走路动画」
+   *   → 以前只改一个记录字段, 猫在用户眼前直接蒸发。
+   *   → 现在: 它先走到通向目标房间的那扇门 (走路动画), 再换房 ——
+   *     看着就像它自己走出去了。
    */
   async travelPet(roomId) {
     const scene = this.scene();
@@ -758,7 +763,11 @@ export class RoomServiceClient {
     }
     const record = this.ensureCharacterRecord("pet");
     const from = record.room;
-    if (from === target) return { ok: true, moved: false, from, to: target };
+    if (from === target) return { ok: true, moved: false, from, to: target, walked: false };
+
+    // 走到门口再换 (走不到就算了 —— 宁可瞬移, 也不能卡住不动)
+    const walked = await this.walkPetToDoor(target);
+
     record.room = target;
     // 这间房没记过落点 -> 留空, 让它用种子位置
     delete record.positions[target];
@@ -768,7 +777,41 @@ export class RoomServiceClient {
     this.scheduleSave();
     // 只改宠物自己的房间, 不动用户视野 / 不动画面
     this.applyState(this.buildSnapshot());
-    return { ok: true, moved: true, from, to: target };
+    return { ok: true, moved: true, from, to: target, walked };
+  }
+
+  /**
+   * 让宠物走到通向某个房间的门边 (走路动画)。
+   *
+   * 它不在这间房 → 用户看不见 → 直接跳过 (false)。
+   * 找不到门 / 走不过去 → 跳过 (false) —— 换房照旧, 不能因为演动画就卡住。
+   *
+   * @param {string} targetRoom 要去的那间房
+   * @returns {Promise<boolean>} true = 走到了门口
+   */
+  async walkPetToDoor(targetRoom) {
+    const scene = this.scene();
+    const actor = scene?.actors?.get("pet");
+    if (!actor) return false;
+    const doors = scene.currentDoors || [];
+    let door = null;
+    for (const d of doors) {
+      const to = d?.targetRoom ?? d?.to ?? null;
+      if (to === targetRoom) { door = d; break; }
+    }
+    if (!door || !door.approach) return false;
+    const x = Number(door.approach.x);
+    const y = Number(door.approach.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    let moved = false;
+    try {
+      moved = !!scene.moveCharacter("pet", { x, y }, {});
+    } catch (_e) {
+      moved = false;
+    }
+    if (!moved) return false;
+    await this.waitForCharacterIdle("pet");
+    return true;
   }
 
   /**

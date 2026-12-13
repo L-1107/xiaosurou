@@ -525,8 +525,13 @@
    * 把宠物的话落进聊天记录
    * ⚠️ role='system' + type='pet_say' —— AI 上下文里会转成「[宠物 啾啾] …」，
    *    这样 AI 明确知道是宠物说的，不会误以为是自己说的（混淆问题的根治办法）。
+   *
+   * @param {object} chat  会话
+   * @param {object} pet   宠物行
+   * @param {string} text  它说的话
+   * @param {object} extra 额外字段 (2026-12-13: 巡视播报那条会带 patrol:true)
    */
-  async function persistToChat(chat, pet, text) {
+  async function persistToChat(chat, pet, text, extra) {
     if (!chat || !text) return null;
     const msg = {
       role: 'system',
@@ -537,6 +542,11 @@
       petId: (pet && pet.id) || '',
       timestamp: Date.now()
     };
+    if (extra && typeof extra === 'object') {
+      for (const k in extra) {
+        if (Object.prototype.hasOwnProperty.call(extra, k)) msg[k] = extra[k];
+      }
+    }
     try {
       if (window.messageStore && typeof window.messageStore.addMessageToChat === 'function') {
         await window.messageStore.addMessageToChat(chat, msg);
@@ -685,6 +695,26 @@
   let speaking = false;   // 同一时刻只让一只说
 
   /**
+   * 等前面那句说完。
+   *
+   * 🔴 2026-12-13 用户原话: 「从来没看见宠物的巡视播报」
+   *   → 以前 petSpeak 开头是 `if (speaking) return null;` —— 桌宠正好在说别的话时,
+   *     猫的巡视那一句就被【整个吞掉】, 那一轮连播报都没了 (15 分钟才下一轮)。
+   *   → 现在改成等一小会儿 (默认 3 秒), 等不到再说。
+   *
+   * @param {number} waitMs 最多等多久
+   * @returns {Promise<boolean>} true = 说上了
+   */
+  async function waitSpeechSlot(waitMs) {
+    const limit = typeof waitMs === 'number' ? waitMs : 3000;
+    const started = Date.now();
+    while (speaking && (Date.now() - started) < limit) {
+      await new Promise((resolve) => { setTimeout(resolve, 120); });
+    }
+    return !speaking;
+  }
+
+  /**
    * 让这只宠物说一句
    * @param petRow  宠物 DB 行
    * @param event   'feed'|'play'|'comfort'|'hatch'|'stage'|'divine'|'redraw'|'idle'
@@ -696,7 +726,13 @@
     const o = opts || {};
     if (!petRow) return null;
     if (!speechEnabled(petRow)) return null;
-    if (speaking) return null;          // 一次只说一句，避免刷屏
+    // ⚠️ 2026-12-13: 以前「有人正在说话」就直接 return null —— 巡视那轮会被整个吞掉
+    //   (桌宠刚好在说别的话时, 猫的巡视播报就没了, 用户那边看着就是「又没播报」)。
+    //   → 现在先等一小会儿 (默认 3 秒), 等不到再说。
+    if (speaking) {
+      await waitSpeechSlot(o.waitSpeechMs);
+      if (speaking) return null;
+    }
     // 太大的图很多端点会直接 400 → 宁可不带, 也别让宠物变哑巴
     const image = (o.image && String(o.image).length < 3 * 1024 * 1024) ? String(o.image) : '';
     speaking = true;
@@ -832,7 +868,13 @@
       //   → 那个 typeof 判断永远为假 → 话写进库了，界面【从不重绘】，
       //     直到退出聊天框再进（重进时走 renderChatInterface）才看得见。
       if (typeof window.renderChatInterface === 'function') {
-        try { window.renderChatInterface(chatId); } catch (e) { /* 忽略 */ }
+        // ⚠️ renderChatInterface 是 async —— 它内部抛错的话, 外面的 try/catch
+        //   抓不到 (变成一个没被接住的 promise rejection → 控制台一片红)。
+        //   宠物的话照样落库了, 界面重画失败不该连累整个页面。
+        try {
+          const p = window.renderChatInterface(chatId);
+          if (p && typeof p.catch === 'function') p.catch(function () { /* 忽略 */ });
+        } catch (e) { /* 忽略 */ }
       } else if (typeof window.renderChatMessages === 'function') {
         window.renderChatMessages();
       }
@@ -959,6 +1001,10 @@
         // 2026-12-12: 小屋巡视把这两项传下来 (不进聊天框 / 不冒桌宠气泡)
         noChat: !!o.noChat,
         silent: !!o.silent,
+        // 2026-12-13: 巡视那条要带提示词补丁 (全屋家具 + 所有人坐标),
+        //   还要指定写进哪个会话 —— 不传的话 petSpeak 会自己挑「当前会话」。
+        chat: o.chat || null,
+        promptExtras: o.promptExtras || null,
       });
       if (text) markSpoke(pick.id);
       return text;
@@ -1009,6 +1055,10 @@
     speechEnabled,
     chatInsertEnabled,
     mostRecentChat,
+    // 2026-12-13: 宠物巡视要往【当前会话】里写巡视播报, 需要能问到同一个会话对象
+    currentChat,
+    // 2026-12-13: 巡视播报那条 (巡去了哪 + 干了什么) 走同一个落库口
+    persistToChat,
     recentChatLines,
     // 2026-11-25: 「宠物开口了」的广播 —— 影院 / 读书屋这类独立沙盒页靠它同步聊天框
     announceSpoken,

@@ -374,9 +374,14 @@
         return {
           ownerName: (rec && rec.ownerName) || '',
           companionName: (rec && rec.companionName) || '',
+          // 2026-12-13: 宠物有自己【独立】的名字。
+          //   以前上传页的「宠物」页签读写的是 companionName —— 改一个两个都变
+          //   (用户原话: 「AI角色名和宠物角色名是绑定的, 改一个两个都会变」)。
+          //   → 现在 petName 单独存, 单独读写。
+          petName: (rec && rec.petName) || '',
         };
       })
-      .catch(function () { return { ownerName: '', companionName: '' }; });
+      .catch(function () { return { ownerName: '', companionName: '', petName: '' }; });
   }
 
   function setIdentity(identity) {
@@ -384,6 +389,7 @@
       id: META_ID,
       ownerName: (identity && identity.ownerName) || '',
       companionName: (identity && identity.companionName) || '',
+      petName: (identity && identity.petName) || '',
       updatedAt: Date.now(),
     };
     return tx(STORE_META, 'readwrite', function (os) { os.put(record); })

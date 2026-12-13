@@ -41,9 +41,28 @@
 //   → 对话: replyToUser() 走宠物自己的提示词 (pet-speech), 不进主聊天那条链路,
 //     回复由沙盒画成【淡黄白气泡】(小人同款, 只换颜色)。
 //
+// 【2026-12-13 用户把整套巡视重定了 (这一版的规矩)】
+//   用户原话 (试了两天之后):
+//     「宠物巡视之后应该给主聊天框发一条巡视播报加宠物发言, 结果没有」
+//     「宠物是自己15分钟一次」
+//     「宠物巡视是瞬移, 眨眼就不见了, 根本看不到走路动画」
+//     「不是说了要让宠物也和 AI男娃一样, 所愿房间家具和用户的位置都知道,
+//       都能由宠物API调动吗」
+//     「在小屋里问宠物能不能去哪间屋, 能不能去和家具交互, 都是不会」
+//     「要求是它自己决定它去哪, 跟用户不要绑定, 自己每15分钟巡视一次,
+//       自己选择去哪, 或者用户在的时候让它去哪它通过命令去」
+//   → 这一版按这七条改:
+//     ① 巡视【不再】被「用户没在看小屋」挡住 → 播报真的能进主聊天框
+//     ② 巡视心里话【进聊天框】(noChat 去掉) + 另加一条「巡视播报」(它去哪了)
+//     ③ 巡视前先【动】再【说】 → 播报说的是它刚做了什么
+//     ④ 换房先【走到门口】(沙盒那边 travelPet 改了) → 看得到走路, 不是瞬移
+//     ⑤ 提示词给【全屋家具 + 所有人坐标 + 自己会做什么】→ 问它能答
+//     ⑥ 用户在屋里可以【命令它去哪】(规则认指令 → 走宠物 API)
+//     ⑦ 宠物【不跟用户绑定】(沙盒那边 ownerEnterDoor 不再带它)
+//
 // 【跟主聊天框那段的关系】
 //   pet-speech.js 的 patrolTick 还在, 只是没人从聊天框那边调它了 ——
-//   本模块调它 (带 petId + noChat + silent)。
+//   本模块调它 (带 petId + promptExtras)。
 //   「每只各自独立计时」(petSpeechLastAt:<petId>) 也还是同一套, 搬家不影响节奏。
 // ============================================================
 
@@ -86,9 +105,11 @@
   /**
    * 用户在小屋里看着没有。
    *
-   * ⚠️ 为什么一定要【看着】: 心里话现在是屋里猫头顶的气泡, 用户不在屋里就没人看得见 ——
-   *   那就等于白问一次后台 API (用户 2026-12-12 担心的正是 API 压力)。
-   *   所以只在用户看着小屋的时候跑这一轮。
+   * ⚠️ 2026-12-13: 这个判断【不再】用来挡掉整轮巡视。
+   *   以前: 用户没在看小屋 → 这一轮直接不跑 → 主聊天框永远没有猫的播报
+   *   (用户原话: 「从来没看见宠物的巡视播报」) —— 根因就在这里。
+   *   现在: 巡视照跑, 播报照发进主聊天框; 只有「屋里冒气泡」这一步才看它
+   *   (用户不在屋里 → 冒了也没人看见 → 不冒, 话不丢, 已经进聊天框了)。
    */
   function roomVisible() {
     try {
@@ -100,9 +121,37 @@
 
   // ---------------------------------------------------------------- 宠物身份
 
-  /** 屋里那只宠物的名字 (角色包里 roles.pet.displayName = 渺渺)。 */
+  /**
+   * 屋里那只宠物的名字。
+   *
+   * 权威 = 「我的人物」设置页存的那个 (IndexedDB identity.petName);
+   * 没存过才退回角色包里的 roles.pet.displayName (渺渺)。
+   *
+   * ⚠️ 2026-12-13: 以前只读角色包 —— 用户在上传页给宠物改了名字, 这里还叫旧名
+   *   → @名字对不上 → 小屋里说的话路由不到猫。
+   */
   function petName() {
     if (cachedPetName) return Promise.resolve(cachedPetName);
+    return new Promise(function (resolve) {
+      try {
+        if (window.RoomCharacterStore && typeof window.RoomCharacterStore.getIdentity === 'function') {
+          window.RoomCharacterStore.getIdentity().then(function (saved) {
+            if (saved && saved.petName) {
+              cachedPetName = String(saved.petName);
+              resolve(cachedPetName);
+              return;
+            }
+            loadPackPetName().then(resolve);
+          }).catch(function () { loadPackPetName().then(resolve); });
+          return;
+        }
+        loadPackPetName().then(resolve);
+      } catch (e) { resolve(''); }
+    });
+  }
+
+  /** 角色包里的宠物名 (渺渺) —— 兜底。 */
+  function loadPackPetName() {
     return new Promise(function (resolve) {
       try {
         if (typeof window.RoomCharacterSpec !== 'object'
@@ -132,12 +181,15 @@
           resolve(null);
           return;
         }
-        Promise.all([window.PetNest.listPets(), petName()]).then(function (out) {
+        Promise.all([window.PetNest.listPets(), petName(), loadPackPetName()]).then(function (out) {
           var rows = out[0] || [];
-          var name = out[1] || '';
+          // 🔴 2026-12-13: 用户在上传页给宠物改了名字 → 屋里显示的是新名,
+          //   但宠物屋那条记录的名字还是旧的 —— 两个名字都拿来对, 别对不上就乱认。
+          var names = [out[1] || '', out[2] || ''].filter(Boolean);
           var byName = null;
           for (var i = 0; i < rows.length; i++) {
-            if (String((rows[i] && rows[i].name) || '') === name) { byName = rows[i]; break; }
+            var rowName = String((rows[i] && rows[i].name) || '');
+            if (rowName && names.indexOf(rowName) >= 0) { byName = rows[i]; break; }
           }
           if (byName) { resolve(byName); return; }
           try {
@@ -233,28 +285,204 @@
   }
 
   /**
-   * 你现在在哪、在干什么 —— 给宠物的提示词用 (用户要求「像男娃一样」知道自己在哪)。
+   * 给猫的提示词用的一段「屋里现在什么样」。
+   *
+   * 【用户 2026-12-13 原话】
+   *   「不是说了要让宠物也和 AI男娃一样, 所愿房间家具和用户的位置都知道, 都能由宠物API调动吗」
+   *   「在小屋里问宠物能不能去哪间屋, 能不能去和家具交互, 都是不会, 呆呆的站在客厅里一动不能动」
+   * → 以前这里只给两行 (它在哪间房 / 在干什么) → 猫根本不知道还有别的房间、
+   *   不知道有家具、也不知道你在哪 → 问什么都答不上来, 只能呆呆站着。
+   * → 现在给全量, 跟男娃那份 (room-host.js 的 buildSceneContext) 一个级别:
+   *   自己 + 所有人坐标 + 全屋房间和每间房能用的东西 + 自己会做的动作 + 听指令。
+   *
+   * @param {object} state    屋里状态 (state.characters = 所有人坐标)
+   * @param {Array}  houseMap 全屋清单 (每间房 + 那间房能交互的家具)
    */
-  function petRoomContext(state) {
+  function petRoomContext(state, houseMap) {
+    var lines = [];
     var pet = pickPet(state);
-    if (!pet) return '';
-    var roomId = pet.current_room || currentSceneId(state);
-    var label = ROOM_LABEL[roomId] || roomId || '屋里';
-    var lines = ['- 你现在在**' + label + '**。'];
-    if (pet.active_furniture_id) {
+    var sceneRoom = currentSceneId(state);
+    var myRoom = (pet && pet.current_room) || sceneRoom || '';
+
+    // ① 自己
+    lines.push('- 你现在在**' + (ROOM_LABEL[myRoom] || myRoom || '屋里') + '**。');
+    if (pet && pet.active_furniture_id) {
       lines.push('- 你正待在「' + pet.active_furniture_id + '」上'
         + (pet.interaction ? '（' + pet.interaction + '）' : '') + '。');
-    } else if (pet.activity && pet.activity !== 'idle') {
+    } else if (pet && pet.activity && pet.activity !== 'idle') {
       lines.push('- 你现在在' + (pet.activity || '') + '。');
     } else {
       lines.push('- 你现在没在做什么，就在屋里待着。');
     }
+
+    // ② 屋里还有谁 + 在哪 (用户要「用户的位置都知道」)
+    var chars = (state && state.characters) || [];
+    for (var i = 0; i < chars.length; i++) {
+      var c = chars[i];
+      if (!c || !c.id || c.id === 'pet') continue;
+      var who = c.display_name || (c.id === 'owner' ? '家里人' : '屋里的另一个人');
+      var room = ROOM_LABEL[c.current_room] || c.current_room || '不知道在哪';
+      var pos = c.position;
+      lines.push('- 「' + who + '」现在在**' + room + '**'
+        + (pos && pos.x != null ? '，格子 (x=' + pos.x + ', y=' + pos.y + ')' : '') + '。');
+    }
+
+    // ③ 全屋房间 + 每间房能用的东西
+    if (houseMap && houseMap.length) {
+      lines.push('');
+      lines.push('- 这间屋子一共有这些房间（哪间你都能去）:');
+      for (var r = 0; r < houseMap.length; r++) {
+        var rm = houseMap[r];
+        var items = rm.furniture || [];
+        var names = [];
+        for (var f = 0; f < items.length; f++) {
+          var it = items[f];
+          var acts = (it.interactions && it.interactions.length) ? it.interactions.join(' / ') : '';
+          names.push(it.label + (acts ? '（可以：' + acts + '）' : ''));
+        }
+        lines.push('  · ' + (ROOM_LABEL[rm.roomId] || rm.roomId)
+          + (rm.roomId === myRoom ? '（你现在就在这儿）' : '')
+          + '：' + (names.length ? names.join('、') : '空的，没有能用的东西'));
+      }
+    }
+
+    // ④ 你会做的事 (别让它说自己会干、实际不会干的事)
+    lines.push('');
+    lines.push('- 你会做的事就这么几样: '
+      + Object.keys(PET_POSES).map(function (k) { return PET_POSE_LABELS[k] || k; }).join('、')
+      + '。别的 (看书 / 工作 / 泡澡 / 搓泡泡 / 坐吧台) 你都不会。');
+
+    // ⑤ 听指令 (用户要「用户在的时候让它去哪它通过命令去」)
+    lines.push('- 家里人跟你说话的时候, 让你去哪儿你就去哪儿 —— 你能自己走过去, 也能趴到东西上。');
+    lines.push('- 回话的时候说清楚: 你现在在哪、能去哪儿、能跟什么东西互动。');
+
     return lines.join('\n');
   }
+
+  /** 猫会做的动作 → 人话 (给提示词用)。 */
+  var PET_POSE_LABELS = {
+    sit: '坐着（抬手打招呼）', sit_floor: '坐在地上笑', rest: '趴着', sleep: '睡觉',
+  };
 
   var ROOM_LABEL = {
     home: '客厅', bedroom: '卧室', study: '书房', bathroom: '浴室', garden: '花园',
   };
+
+  // ---------------------------------------------------------------- 用户命令
+
+  /** 房间关键词 → 房间 id (用户说的中文 → 屋里的房间)。 */
+  var ROOM_WORDS = [
+    { id: 'garden', words: ['花园', '院子', '外面'] },
+    { id: 'bedroom', words: ['卧室'] },
+    { id: 'study', words: ['书房'] },
+    { id: 'bathroom', words: ['浴室', '卫生间', '厕所'] },
+    { id: 'home', words: ['客厅', '大厅'] },
+  ];
+
+  /** 「让它过去」的动词。 */
+  var GO_WORDS = /(去|到|回|过来|过去|走进|溜|跑|钻|待在|窝在|上)/;
+  /** 「跟东西互动」的动词。 */
+  var ACT_WORDS = /(坐|趴|躺|睡|窝|蹭|玩|待|趴着|躺下|歇)/;
+
+  /**
+   * 看用户这句话里有没有「让它去哪 / 跟什么互动」。
+   *
+   * 【用户 2026-12-13 原话】
+   *   「或者用户在的时候让它去哪它通过命令去」
+   *   「在小屋里问宠物能不能去哪间屋, 能不能去和家具交互, 都是不会」
+   * → 不靠模型自由发挥 (猫的提示词里写死了「只说你自己的一句话」, 指望它输出
+   *   结构化指令是不行的) —— 这里用规则直接认, 认出来了就走宠物 API 调它。
+   *
+   * @returns {object|null} { kind:'travel'|'wander', roomId?, furnitureId?, interaction?, label }
+   */
+  function parsePetCommand(text, state, houseMap) {
+    var body = String(text == null ? '' : text);
+    if (!body) return null;
+
+    // ① 「到我这儿 / 过来」→ 去用户现在所在的那间房
+    if (/(到我(这|那)儿|到我这里|到我身边|过来|回我这|来我|到我旁)/.test(body)) {
+      var owner = null;
+      var chars = (state && state.characters) || [];
+      for (var i = 0; i < chars.length; i++) {
+        if (chars[i] && chars[i].id === 'owner') { owner = chars[i]; break; }
+      }
+      if (owner && owner.current_room) {
+        return { kind: 'travel', roomId: owner.current_room, label: '到你那儿' };
+      }
+    }
+
+    // ② 「去花园 / 到书房」→ 去那间房
+    for (var r = 0; r < ROOM_WORDS.length; r++) {
+      var entry = ROOM_WORDS[r];
+      var hit = false;
+      for (var w = 0; w < entry.words.length; w++) {
+        if (body.indexOf(entry.words[w]) >= 0) { hit = true; break; }
+      }
+      if (hit && GO_WORDS.test(body)) {
+        return {
+          kind: 'travel',
+          roomId: entry.id,
+          label: '去' + (ROOM_LABEL[entry.id] || entry.id),
+        };
+      }
+    }
+
+    // ③ 「趴到猫爬架上 / 睡到床上」→ 跟那件家具互动
+    if (ACT_WORDS.test(body)) {
+      var rooms = houseMap || [];
+      for (var rm = 0; rm < rooms.length; rm++) {
+        var list = rooms[rm].furniture || [];
+        for (var f = 0; f < list.length; f++) {
+          var item = list[f];
+          if (!item || !item.label) continue;
+          if (body.indexOf(item.label) < 0) continue;
+          var acts = item.interactions || [];
+          var petAct = '';
+          for (var a = 0; a < acts.length; a++) {
+            if (PET_POSES[acts[a]]) { petAct = acts[a]; break; }
+          }
+          return {
+            kind: 'wander',
+            furnitureId: item.id,
+            interaction: petAct,
+            roomId: rooms[rm].roomId,
+            label: '在' + item.label + '上',
+          };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * 执行用户给猫的命令 (走宠物 API —— 跟男娃那套 room_action 是两条路)。
+   *
+   * @param {object} cmd parsePetCommand 的结果
+   * @returns {Promise<object|null>} 执行结果
+   */
+  async function runPetCommand(cmd) {
+    if (!cmd) return null;
+    try {
+      if (cmd.kind === 'travel' && cmd.roomId) {
+        var r = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
+        console.log('[花园小屋·猫] 用户让它' + (cmd.label || '去别处') + ':', JSON.stringify(r));
+        return r;
+      }
+      if (cmd.kind === 'wander' && cmd.furnitureId) {
+        var w = await window.gardenRoomRequest({
+          kind: 'petWander',
+          furnitureId: cmd.furnitureId,
+          interaction: cmd.interaction || '',
+        }, 25000);
+        console.log('[花园小屋·猫] 用户让它' + (cmd.label || '去玩') + ':', JSON.stringify(w));
+        return w;
+      }
+    } catch (e) {
+      console.warn('[花园小屋·猫] 命令没执行成:', (e && e.message) || e);
+    }
+    return null;
+  }
 
   // ---------------------------------------------------------------- 单独对话
 
@@ -284,18 +512,13 @@
       return '';
     }
 
-    // 它在哪 / 在干什么 —— 让回复能带上自己的处境
-    var state = null;
-    try {
-      if (typeof window.gardenRoomRequest === 'function') {
-        var r = await window.gardenRoomRequest({ kind: 'state' }, 8000);
-        if (r && r.ok) state = r.state;
-      }
-    } catch (e) { state = null; }
+    // 它在哪 / 在干什么 / 全屋有什么 / 用户在哪 —— 让它答得出「能不能去哪间屋」
+    var state = await fetchState();
+    var houseMap = await fetchHouseMap();
 
     // ⚠️ 这里【不传 noChat】—— 你点名跟它说的这一句, 它的话要落进同一个会话
     //   (退出小屋回 330 能接着看), 走的就是宠物那条 pet_say, 不冒充男娃。
-    //   巡视的"心里话"才用 noChat (不进聊天框)。
+    //   2026-12-13: 巡视那一句【也】进聊天框了 (用户要「巡视播报 + 宠物发言」)。
     var text = await window.PetSpeech.petSpeak(row, 'userchat', {
       chat: opts.chat || null,
       image: opts.image || '',
@@ -303,16 +526,171 @@
       silent: true,
       promptExtras: {
         replyTo: body,
-        roomContext: petRoomContext(state),
+        // 2026-12-13: 补全屋家具 + 所有人坐标 —— 以前只有「它在哪」两行,
+        //   猫压根不知道有别的房间、有家具、也不知道你在哪 → 问什么都答不上来。
+        roomContext: petRoomContext(state, houseMap),
       },
     });
     return String(text == null ? '' : text).trim();
   }
 
-  // ---------------------------------------------------------------- 一轮巡视
+  /** 屋里现在开着没 (加载好了没)。 */
+  function roomReady() {
+    try {
+      if (typeof window.isGardenRoomReady === 'function') return !!window.isGardenRoomReady();
+    } catch (e) { /* ignore */ }
+    return false;
+  }
 
   /**
-   * 一轮: 要一句心里话 → 让猫动一动 → 心里话冒在猫头顶。
+   * 保证小屋加载好了。
+   *
+   * 🔴 2026-12-13: 以前猫的巡视被「用户没在看小屋」挡住 (roomVisible 闸门)
+   *   → 用户不在屋里就一轮都不跑 → 主聊天框里永远没有它的播报
+   *   (用户原话: 「从来没看见宠物的巡视播报」)。
+   * → 现在: 屋还没加载就把它懒加载起来 (跟男娃自主生活一个规矩),
+   *   加载好了这一轮照跑 —— 用户在不在屋里都收得到播报。
+   *
+   * @param {number} maxMs 最多等多久
+   * @returns {Promise<boolean>} true = 已经 ready
+   */
+  async function ensureRoomReady(maxMs) {
+    if (roomReady()) return true;
+    try {
+      if (typeof window.ensureGardenRoom === 'function') window.ensureGardenRoom();
+    } catch (e) { /* ignore */ }
+    var limit = maxMs || 30000;
+    var started = Date.now();
+    while (Date.now() - started < limit) {
+      await new Promise(function (r) { setTimeout(r, 400); });
+      if (roomReady()) return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- 一轮巡视
+
+  /** 拉一次屋里状态 (谁在哪间房 / 在干什么)。本地 postMessage, 不烧 API。 */
+  async function fetchState() {
+    try {
+      if (typeof window.gardenRoomRequest !== 'function') return null;
+      var r = await window.gardenRoomRequest({ kind: 'state' }, 8000);
+      return (r && r.ok) ? (r.state || null) : null;
+    } catch (e) { return null; }
+  }
+
+  /** 拉一次全屋清单 (每间房 + 那间房能交互的家具)。 */
+  async function fetchHouseMap() {
+    try {
+      if (typeof window.gardenRoomHouseMap !== 'function') return null;
+      var m = await window.gardenRoomHouseMap();
+      return Array.isArray(m) ? m : null;
+    } catch (e) { return null; }
+  }
+
+  /**
+   * 让它自己溜达一圈 (纯前端, 不调 API)。
+   *
+   * 【规格 2026-12-13】
+   *   · 自己选去哪间屋 (等概率 —— 用户 2026-12-12: 「它想去哪间就去哪间, 也别给房间加权重」)
+   *   · 【不跟用户绑定】—— 用户去哪它不跟着去 (沙盒那边 ownerEnterDoor 也不再带它了)
+   *   · 换房时它得【走到门口】再换, 不能眨眼消失 (沙盒那边 travelPet 改成先走到门口)
+   *   · 到了之后在新房间里安顿一下 (趴猫爬架 / 睡大床 / 自己溜达一格)
+   *
+   * @param {object} state
+   * @param {Array}  houseMap
+   * @returns {Promise<object>} { ok, action, fromRoom, roomId, furnitureId, interaction }
+   */
+  async function patrolMove(state, houseMap) {
+    var out = { ok: false, action: 'none', fromRoom: '', roomId: '', furnitureId: '', interaction: '' };
+    var pet = pickPet(state);
+    var petRoom = (pet && pet.current_room) || currentSceneId(state) || '';
+    var sceneRoom = currentSceneId(state) || '';
+    out.fromRoom = petRoom;
+    out.roomId = petRoom;
+
+    // ① 它自己挑下一间房
+    var stop = pickNextStop(state, houseMap);
+    var target = (stop && stop.roomId) || '';
+
+    // ② 换房
+    if (target && target !== petRoom) {
+      try {
+        var r = await window.gardenRoomRequest({ kind: 'petTravel', roomId: target }, 25000);
+        if (r && r.ok) {
+          out.ok = true;
+          out.action = 'travel';
+          out.roomId = target;
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    // ③ 在它现在所在的那间房安顿一下
+    //    ⚠️ 小屋一次只装一间房 → 只有它【就在用户正看着的这间房】时才动得起来。
+    //      不在那间房 → petWander 会回 pet_not_here (动不了, 也不该动)。
+    var now = await fetchState();
+    var nowPet = pickPet(now);
+    var nowRoom = (nowPet && nowPet.current_room) || currentSceneId(now) || '';
+    if (nowRoom) out.roomId = nowRoom;
+    if (nowRoom && nowRoom === sceneRoom) {
+      try {
+        var w = await window.gardenRoomRequest({ kind: 'petWander' }, 25000);
+        if (w && w.ok) {
+          out.ok = true;
+          out.action = (out.action === 'travel') ? 'travel+wander' : 'wander';
+          out.furnitureId = w.furnitureId || '';
+          out.interaction = w.interaction || '';
+        }
+      } catch (e) { /* ignore */ }
+    }
+    return out;
+  }
+
+  /**
+   * 巡视播报那句话 —— 「它去哪儿了 + 干了什么」。
+   * 写进主聊天框, 跟宠物自己那句话挨着 (用户 2026-12-13:
+   * 「宠物巡视之后应该给主聊天框发一条巡视播报加宠物发言」)。
+   */
+  function describeMove(m, houseMap) {
+    if (!m || !m.ok) return '';
+    var roomLabel = ROOM_LABEL[m.roomId] || m.roomId || '屋里';
+    var parts = [];
+    if (m.action === 'travel' || m.action === 'travel+wander') {
+      var from = ROOM_LABEL[m.fromRoom] || m.fromRoom || '';
+      parts.push((from && from !== roomLabel)
+        ? ('从' + from + '溜达到了' + roomLabel)
+        : ('自己溜达到了' + roomLabel));
+    } else {
+      parts.push('自己在' + roomLabel + '溜达了一圈');
+    }
+    if (m.furnitureId) {
+      var label = '';
+      var rooms = houseMap || [];
+      for (var r = 0; r < rooms.length && !label; r++) {
+        var list = rooms[r].furniture || [];
+        for (var f = 0; f < list.length; f++) {
+          if (list[f] && list[f].id === m.furnitureId) { label = list[f].label || m.furnitureId; break; }
+        }
+      }
+      parts.push('在「' + (label || m.furnitureId) + '」上待着');
+    }
+    return parts.join('，') + '。';
+  }
+
+  /**
+   * 一轮: 让它自己动一动 → 说一句心里话 → 写进主聊天框 (巡视播报 + 宠物发言)。
+   *
+   * 【用户 2026-12-13 原话】
+   *   「宠物是自己15分钟一次」
+   *   「宠物巡视之后应该给主聊天框发一条巡视播报加宠物发言, 结果没有」
+   *   「好像它是会巡视, 就是瞬移, 眨眼就不见了, 根本看不到走路动画」
+   * → 以前: 用户没在看小屋 → 整轮跳过 (roomVisible 闸门) → 主聊天框永远没有猫的播报;
+   *   而且巡到别的房间是【改个记录就消失】 → 眨眼不见, 看不到走路。
+   * → 现在:
+   *   · 不看小屋也跑 → 播报照样进主聊天框;
+   *   · 先动后说 → 播报说的是它刚做了什么;
+   *   · 换房先【走到门口】(沙盒那边改了) → 用户看得见走路, 不是瞬移;
+   *   · 写两条: 巡视播报 (它去哪儿了) + 宠物发言 (它自己说的话)。
    *
    * @param {{force?:boolean}} options force = 跳过「距上次说话至少 N 分钟」(PWA 激活首跑)
    * @returns {Promise<{text:string, moved:boolean}|null>}
@@ -322,11 +700,6 @@
     if (running) return null;
     if (!enabled()) {
       console.log('[花园小屋·猫] 自主生活没开, 这一轮不跑');
-      return null;
-    }
-    if (!roomVisible()) {
-      // 屋里没人看 → 心里话没人看得见 → 不问模型 (省一次后台 API)
-      console.log('[花园小屋·猫] 用户没在看小屋, 这一轮不跑 (省一次后台 API)');
       return null;
     }
     running = true;
@@ -342,73 +715,76 @@
         return null;
       }
 
-      // ① 心里话 —— 走后台活动槽位 (跟以前主聊天框巡视同一套 API, 同一套提示词)
-      //    noChat  = 不落进聊天框 (不再是那条灰色播报)
-      //    silent  = 不冒桌宠气泡、不弹 toast (屋里用宠物名气泡显示)
+      // 屋还没加载 → 拉起来 (不然猫动不了, 也就没有「巡视播报」可说)
+      if (!roomReady()) {
+        var ready = await ensureRoomReady(30000);
+        if (!ready) {
+          console.log('[花园小屋·猫] 小屋还没加载好, 这一轮跳过');
+          return null;
+        }
+      }
+
+      // ① 屋里现状: 全屋家具 + 所有人坐标
+      var state = await fetchState();
+      var houseMap = await fetchHouseMap();
+
+      // ② 先动 (纯前端决定, 不额外烧 API)
+      var moved = await patrolMove(state, houseMap);
+
+      // ③ 再说话 —— 提示词带上它新的位置 + 全屋信息
+      //    noChat 这次【没有】传 → 宠物自己这句话会落进主聊天框
+      //    (type 'pet_say' → AI 上下文里是「[宠物 渺渺] …」, 不会冒充男娃)。
+      var after = await fetchState();
       var text = await window.PetSpeech.patrolTick({
         petId: row.id,
         force: !!o.force,
         event: 'idle',
-        noChat: true,
-        silent: true,
+        silent: true,        // 不冒桌宠气泡 (屋里用宠物名气泡显示)
+        promptExtras: { roomContext: petRoomContext(after || state, houseMap) },
       });
-      if (!text) return null;
 
-      // ② 让它自己挑个地方 (纯前端决定, 不调 API)
-      //   用户原话: 「巡视每个房间都可以去嘛，包括大花园，巡视按男娃标准，
-      //     给它全部房间家具信息，和其他人坐标」+「它想去哪间就去哪间，也别给房间加权重」
-      //   → 用全屋清单 (gardenRoomHouseMap) + 所有人坐标 (state.characters) 来挑。
-      var moved = null;
-      var state = null;
-      var houseMap = null;
+      // ④ 巡视播报写进主聊天框 (它去哪儿了 + 干了什么)
+      //   ⚠️ 播报【先写】, 再看它有没有说出话 ——
+      //     它动了就是动了, 模型这轮没出声 (或者正在说话, 让出去了) 不该把播报也吞掉。
+      var notice = describeMove(moved, houseMap);
+      var chat = null;
       try {
-        if (typeof window.gardenRoomRequest === 'function') {
-          var st = await window.gardenRoomRequest({ kind: 'state' }, 8000);
-          if (st && st.ok) state = st.state;
+        if (window.PetSpeech && typeof window.PetSpeech.currentChat === 'function') {
+          chat = window.PetSpeech.currentChat();
         }
-      } catch (e) { state = null; }
-      try {
-        if (typeof window.gardenRoomHouseMap === 'function') houseMap = await window.gardenRoomHouseMap();
-      } catch (e) { houseMap = null; }
+      } catch (e) { chat = null; }
+      if (chat && notice && typeof window.PetSpeech.persistToChat === 'function') {
+        try {
+          await window.PetSpeech.persistToChat(chat, row, notice, { patrol: true });
+          // 重画聊天框 (消息已经进历史了, 这里只是让它显示出来)
+          //   ⚠️ 别用 appendMessage —— 它要 chat.relationship 等一堆字段,
+          //   宠物屋那条会话不一定有 → 直接 appendMessage 会抛。
+          //   照 pet-speech.js 的 renderChatIfActive 那样: 整个界面重画一遍。
+          try {
+            if (window.state && window.state.activeChatId === chat.id
+              && typeof window.renderChatInterface === 'function') {
+              const p = window.renderChatInterface(chat.id);
+              // ⚠️ renderChatInterface 是 async —— 它抛错的话外层 try/catch 抓不到
+              //   (变成没被接住的 promise rejection → 控制台一片红)。
+              if (p && typeof p.catch === 'function') p.catch(function () { /* 忽略 */ });
+            }
+          } catch (e) { /* 忽略 */ }
+        } catch (e) { /* ignore */ }
+      }
 
-      try {
-        var stop = pickNextStop(state, houseMap);
-        if (stop && typeof window.gardenRoomRequest === 'function') {
-          var petNow = pickPet(state);
-          var petRoom = (petNow && petNow.current_room) || currentSceneId(state);
-          if (stop.roomId && stop.roomId !== petRoom) {
-            // 先搬房间 (不动用户视野), 到了再决定要不要上家具
-            await window.gardenRoomRequest({ kind: 'petTravel', roomId: stop.roomId }, 15000);
-          }
-          // 只有它【就在你正看着的这间房】才让它动/冒泡 —— 否则没人看得见
-          if (stop.roomId === currentSceneId(state)) {
-            moved = await window.gardenRoomRequest({
-              kind: 'petWander',
-              furnitureId: stop.furnitureId,
-              interaction: stop.interaction,
-            }, 15000);
-          } else {
-            moved = { ok: true, action: 'travel_only', roomId: stop.roomId };
-          }
-        }
-      } catch (e) { moved = null; }
+      if (!text) {
+        console.log('[花园小屋·猫] 这一轮它动了, 但没说出话 (模型没出声或正在说话)');
+        lastResult = { text: '', moved: !!(moved && moved.ok), bubble: false, notice: notice, at: Date.now() };
+        return lastResult;
+      }
 
-      // ③ 心里话冒在猫头顶 —— 宠物名气泡 (跟以前主聊天框桌宠气泡一个造型)
-      //   ⚠️ 只有它在【你正看着的这间房】才冒 —— 猫自己溜去花园时你根本看不见,
-      //     那种情况下气泡会失败, 但话不用重发 (下一轮它回来再说)。
+      // ⑤ 屋里看得见 → 冒气泡 (用户不在屋里就别冒, 话已经进聊天框了)
       var bubble = null;
       try {
-        if (typeof window.gardenRoomRequest === 'function') {
-          var inScene = false;
-          var r2 = await window.gardenRoomRequest({ kind: 'state' }, 8000);
-          var petAfter = r2 && r2.ok ? pickPet(r2.state) : null;
-          var sceneNow = r2 && r2.ok ? currentSceneId(r2.state) : '';
-          if (petAfter && sceneNow && (petAfter.current_room || sceneNow) === sceneNow) inScene = true;
-          if (inScene) {
-            bubble = await window.gardenRoomRequest({
-              kind: 'say', who: 'pet', name: name, text: text,
-            }, 8000);
-          }
+        if (typeof window.gardenRoomRequest === 'function' && roomVisible()) {
+          bubble = await window.gardenRoomRequest({
+            kind: 'say', who: 'pet', name: name, text: text,
+          }, 8000);
         }
       } catch (e) { bubble = null; }
 
@@ -416,10 +792,12 @@
         text: text,
         moved: !!(moved && moved.ok),
         bubble: !!(bubble && bubble.ok),
+        notice: notice,
         at: Date.now(),
       };
       console.log('[花园小屋·猫] ' + (name || '它')
         + ' 在屋里自己动了动' + (lastResult.moved ? '' : ' (没挪成)')
+        + (notice ? '，播报: 「' + notice + '」' : '')
         + ', 心里话: 「' + String(text).substring(0, 30) + '」');
       return lastResult;
     } catch (e) {
@@ -443,14 +821,17 @@
     if (intervalId && typeof intervalId.unref === 'function') intervalId.unref();
     console.log('[花园小屋·猫] ✅ 巡视启动, 间隔 ' + intervalMin() + ' 分钟');
 
-    // PWA 激活 → 立刻跑一次 (跟小屋自主生活一个规矩)
-    //   force = 跳过「距上次说话至少 N 分钟」。
-    //   ⚠️ 用户没在看小屋时这一轮会直接跳过 (不调 API) —— 跟以前不一样,
-    //   因为心里话现在只在屋里用气泡显示。
+    // PWA 激活 → 跑一次 (跟小屋自主生活一个规矩)
+    //   ⚠️ 2026-12-13: 【不带 force】——
+    //     force 会跳过「距上次说话至少 15 分钟」→ 每次打开 App 都发一条巡视播报,
+    //     那就变成用户骂的「异常频繁」了 (那条骂的是男娃, 宠物也一样)。
+    //     用户要的规格是「宠物是自己15分钟一次」→ 打开 App 时到点了才跑, 没到点就等。
+    //   ⚠️ 用户没在看小屋时这一轮会跳过 (不调 API) —— 跟以前不一样,
+    //     因为心里话现在只在屋里用气泡显示。
     if (activationTimer) clearTimeout(activationTimer);
     activationTimer = setTimeout(function () {
       activationTimer = null;
-      Promise.resolve(runTick({ force: true }))
+      Promise.resolve(runTick())
         .catch(function (e) { console.warn('[花园小屋·猫] 激活首跑失败:', (e && e.message) || e); });
     }, 2500);
   }
@@ -481,6 +862,13 @@
     pickNextStop: pickNextStop,
     petSpots: petSpots,
     petRoomContext: petRoomContext,
+    // 2026-12-13: 用户命令 + 巡视动作 (探针和宿主都要用)
+    parsePetCommand: parsePetCommand,
+    runPetCommand: runPetCommand,
+    patrolMove: patrolMove,
+    describeMove: describeMove,
+    fetchState: fetchState,
+    fetchHouseMap: fetchHouseMap,
     getLastResult: function () { return lastResult; },
   };
 

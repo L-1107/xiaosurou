@@ -166,6 +166,34 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 5.00 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.00</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">宠物系统这轮大修：巡视播报真的进主聊天框了</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>这个宠物系统做的一塌糊涂啊，我试了两天，从来没看见宠物的巡视播报</strong>」「<strong>本来应该是，男娃在主聊天停聊五分钟之后开始巡视，之后每五分钟一次</strong>」「<strong>倒是聊天还正在聊着聊着就来一条AI男娃的巡视播报</strong>」「<strong>在素材图片上传页也是，AI角色名和宠物角色名是绑定的，改一个两个都会变</strong>」「<strong>在小屋里问宠物能不能去哪间屋，能不能去和家具交互，都是不会，呆呆的站在客厅里一动不能动</strong>」「<strong>宠物巡视是瞬移，眨眼就不见了，根本看不到走路动画</strong>」。</li>
+          <li><strong>「从来没看见巡视播报」有两个原因，都改了</strong> —— 一是它只在<strong>你正看着小屋</strong>的时候才跑（你不在屋里，一轮都不跑）；二是它那句话<strong>压根没往主聊天框写</strong>。现在：不看小屋也跑，<strong>巡视完给你发一条「巡视播报」（它去哪儿了、干了什么）+ 一条它自己说的话</strong>，两条都在主聊天框里，都能接着聊。</li>
+          <li><strong>男娃那条插播，终于按你说的规矩来了</strong> —— 以前 App 每次回到前台都<strong>硬播一条</strong>，哪怕你正跟他聊着（这就是「聊着聊着就来一条」的真凶）。现在：<strong>主聊天停聊满 5 分钟才巡视，之后每 5 分钟一次；你正在聊，它一句话都不插</strong>。</li>
+          <li><strong>猫不跟你绑定了</strong> —— 以前你进哪间房，猫就跟着出现在哪间房。现在<strong>它自己每 15 分钟巡视一次、自己挑去哪间</strong>；你也能在屋里直接跟它说「去花园」「到我这儿来」，<strong>它就真的走过去</strong>。</li>
+          <li><strong>不再瞬移，看得到它走路</strong> —— 换房间前它会<strong>先走到门口</strong>，再出屋去，看着就像自己走出去的；在屋里的时候它会在家具上趴下、或者自己溜达一格。</li>
+          <li><strong>在小屋里问它，它现在答得出来了</strong> —— 以前它的提示词里只有「它在哪间房」两行，所以它不知道有别的房间、不知道有家具、也不知道你在哪，只能呆站着。现在它知道<strong>全屋的房间和每间房能用的东西、屋里每个人的位置、它自己会做什么</strong>。</li>
+          <li><strong>上传页的名字不再串了</strong> —— 「宠物」页签有自己的名字，<strong>改它不会再动 AI 角色的名字</strong>，反过来也一样。屋里头顶、@ 名字、气泡上的名字全都跟着你改的那个走。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>验过的</strong> —— 新探针 <strong>33 项</strong>全绿：播报和宠物发言真的落进主聊天框、用户不看小屋照样有播报、男娃聊天时不插播、用户换房间猫不跟着走、换房前先走到门口、提示词里有全屋家具和坐标、命令能调动它、名字各存各的。<strong>把这次的文件退回 HEAD 再跑同一个探针，报红 20 项</strong>，八条症状一条不落全被抓住 —— 确认这探针真能抓到这个 bug。</li>
+          <li><strong>没做的</strong> —— 没让猫「思考」（它还是短句、不讲道理那一套性格）；没做猫自己跨房间的复杂寻路（它走门口，不绕家具）；没把猫做成能同时在多间房。</li>
+          <li><strong>只能你手上试的</strong> —— 手机上等 15 分钟看它自己溜达、进出屋走路那一下、@ 它说「去花园」它真的走 —— 这几样我这边是无头浏览器验的，真机走一趟才准。</li>
+        </ul>
+      </div>
+    </div>
+
     <!-- 4.99 版本 -->
     <div class="version-card">
       <div class="version-header">

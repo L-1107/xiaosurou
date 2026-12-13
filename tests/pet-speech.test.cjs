@@ -763,8 +763,18 @@ section('接线：index.html / sw.js / 聊天渲染 / AI 上下文');
   const roomPetSrc = read('modules/room-pet-proactive.js');
   check('小屋巡视用的是 pet-speech 的 patrolTick (同一套后台活动槽位)',
     /patrolTick\(/.test(roomPetSrc));
-  check('小屋巡视的心里话不进聊天框 (noChat) —— 不再是灰色播报',
-    /noChat:\s*true/.test(roomPetSrc));
+  // 2026-12-13: 规格改了 —— 用户原话
+  //   「宠物巡视之后应该给主聊天框发一条巡视播报加宠物发言, 结果没有」
+  // → 以前这里断言「心里话不进聊天框 (noChat)」。现在反过来了:
+  //   巡视那一句【要进主聊天框】(type 'pet_say'), 另外还多一条「巡视播报」。
+  check('小屋巡视的心里话【进聊天框】(2026-12-13 改规格: 巡视播报 + 宠物发言)',
+    !/noChat:\s*true/.test(roomPetSrc),
+    '还在传 noChat: true —— 宠物这句话不会落进主聊天框');
+  check('小屋巡视会写一条「巡视播报」进主聊天框 (persistToChat + patrol:true)',
+    /persistToChat/.test(roomPetSrc) && /patrol:\s*true/.test(roomPetSrc));
+  check('小屋巡视【不再】被「用户没在看小屋」挡住 (2026-12-13: 不看也要有播报)',
+    !/if \(!roomVisible\(\)\) \{[\s\S]{0,400}return null;/.test(roomPetSrc),
+    '还有 roomVisible 闸门 → 用户不在屋里就永远没有播报');
   check('小屋巡视被「AI 自主生活」开关管着',
     /gardenRoomAutonomyEnabled/.test(roomPetSrc) || /RoomPetProactive\.start/.test(read('modules/room-proactive.js')));
 

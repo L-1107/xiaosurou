@@ -33,7 +33,7 @@
     custom: new Set(),    // 用户换过的贴图路径
     pendingPath: '',      // 单张上传: 当前要填的格子
     thumbs: [],           // 缩略图 objectURL, 换页时统一 revoke
-    identity: { ownerName: '', companionName: '' },  // IndexedDB 里存着的两个名字
+    identity: { ownerName: '', companionName: '', petName: '' },  // IndexedDB 里存着的三个名字
   };
 
   // ---------------------------------------------------------------- 宿主取名
@@ -112,7 +112,19 @@
   /** 已存的那个角色的名字 (IndexedDB 里那份)。 */
   function savedName() {
     var identity = S.identity || {};
-    return S.role === 'owner' ? (identity.ownerName || '') : (identity.companionName || '');
+    // 🔴 2026-12-13: 三个角色各有各的名字。
+    //   以前这里只分 owner / 其他 → 宠物页签读写的是 companionName
+    //   → 改宠物的名字会顺手把 AI 角色的名字也改了 (用户原话:
+    //     「AI角色名和宠物角色名是绑定的, 改一个两个都会变」)。
+    if (S.role === 'owner') return identity.ownerName || '';
+    if (S.role === 'pet') return identity.petName || '';
+    return identity.companionName || '';
+  }
+
+  /** 宠物默认叫什么 —— 角色包里 roles.pet.displayName (渺渺)。 */
+  function defaultPetName() {
+    var role = S.pack && S.pack.roles && S.pack.roles.pet;
+    return String((role && role.displayName) || '宠物');
   }
 
   function renderName() {
@@ -128,7 +140,9 @@
       //    以前这里填 role.displayName —— 那是角色包的种子值 ("Companion" / "糖糖")。
       //    用户改完名字切到另一个页签, 输入框又被种子值盖回去, 看着就像"存不住"。
       input.value = savedName();
-      input.placeholder = S.role === 'owner' ? defaultOwnerName() : defaultCompanionName();
+      input.placeholder = S.role === 'owner' ? defaultOwnerName()
+        : S.role === 'pet' ? defaultPetName()
+          : defaultCompanionName();
     }
   }
 
@@ -474,7 +488,9 @@
     if (!input) return;
     var value = String(input.value || '').trim();
     var identity = await Store.getIdentity();
+    // 🔴 2026-12-13: 宠物写自己的字段 (petName), 不再蹭 AI 角色的 companionName。
     if (S.role === 'owner') identity.ownerName = value;
+    else if (S.role === 'pet') identity.petName = value;
     else identity.companionName = value;
     await Store.setIdentity(identity);
     S.identity = identity;
@@ -485,6 +501,7 @@
           kind: 'identity',
           owner: { name: identity.ownerName },
           companion: { name: identity.companionName },
+          pet: { name: identity.petName },
         });
       } catch (e) { /* 小屋没开就算了 */ }
     }
@@ -533,6 +550,8 @@
       // 首次进来: 用宿主的名字把默认值填上 (只在还没自定义过的情况下)
       if (!identity.ownerName) identity.ownerName = defaultOwnerName();
       if (!identity.companionName) identity.companionName = defaultCompanionName();
+      // 2026-12-13: 宠物的默认名 = 角色包里的 (渺渺) —— 跟 AI 角色各存各的。
+      if (!identity.petName) identity.petName = defaultPetName();
       await Store.setIdentity(identity);
       S.identity = identity;
       render();

@@ -3535,7 +3535,37 @@
 //   ?v= bump: main.js 里 RoomScene pose70→pose71、furnitureManifest furniture10→furniture11;
 //     room-sandbox/index.html 里 embed-bridge.js 0.4.0→0.5.0、main.js pose73→pose74;
 //     index.html 里 modules/room-host.js 0.3.0→0.4.0。
-const CACHE_VERSION = 'v0.2.221.0';
+// 2026-12-13 v0.2.222.0 —— 宠物系统大修: 巡视播报进主聊天框 / 男娃聊天时不插播 / 名字解绑
+//   用户原话 (试了两天之后):
+//     「宠物巡视之后应该给主聊天框发一条巡视播报加宠物发言, 结果没有」
+//     「本来应该是, 男娃在主聊天停聊五分钟之后开始巡视, 之后每五分钟一次」
+//     「倒是聊天还正在聊着聊着就来一条AI男娃的巡视播报」
+//     「在素材图片上传页也是, AI角色名和宠物角色名是绑定的, 改一个两个都会变」
+//     「在小屋里问宠物能不能去哪间屋, 能不能去和家具交互, 都是不会, 呆呆的站在客厅里一动不能动」
+//     「宠物巡视是瞬移, 眨眼就不见了, 根本看不到走路动画」
+//     「要求是它自己决定它去哪, 跟用户不要绑定, 自己每15分钟巡视一次, 自己选择去哪,
+//       或者用户在的时候让它去哪它通过命令去」
+//   · room-pet-proactive.js: ① 巡视不再被「用户没在看小屋」挡住 (原来 → 主聊天框永远没有播报);
+//     ② 巡视心里话【进聊天框】+ 另发一条「巡视播报」(它去哪儿了);
+//     ③ 先动后说 —— 播报说的是它刚做了什么;
+//     ④ 提示词补全屋房间 + 每间房的家具 + 所有人坐标 + 自己会做什么 → 它答得出「能不能去花园」;
+//     ⑤ parsePetCommand/runPetCommand: 用户在屋里可以命令它去哪 (走宠物 API);
+//     ⑥ 激活首跑不再 force (force 会跳过「距上次说话 15 分钟」→ 每次开 App 都发一条)。
+//   · room-proactive.js (男娃): 聊天门禁【force 也不绕】—— 以前每次 App 回前台都硬播一条,
+//     这就是「聊着聊着就来一条」的根因; 现在聊着就跳过, 停聊满 5 分钟自动补跑。
+//   · RoomServiceClient.js: ownerEnterDoor 不再把猫带进用户的房间 (宠物不跟用户绑定);
+//     travelPet 换房前先【走到门口】(走路动画, 不再瞬移)。
+//   · room-character-store/ui.js (宿主+沙盒): identity 加 petName ——
+//     AI 角色名和宠物角色名各存各的 (以前共用 companionName → 改一个两个都变)。
+//   · room-host.js: identity 命令带上 pet; 宠物名缓存会失效; handlePetChat 里执行用户命令。
+//   · chat-interface.js + pet-nest.css: 巡视播报用虚线淡底, 跟宠物自己说的话分开看。
+//   ⚠️ CACHE_VERSION 必须 bump: 以上文件都在预缓存清单里。
+//   ?v= bump: chat-interface.js 0.0.41→0.0.42、room-host.js 0.4.0→0.4.1、
+//     room-proactive.js 0.2.8→0.2.9、room-pet-proactive.js 0.2.1→0.2.2、
+//     room-character-store.js 0.1.3→0.1.4、room-character-ui.js 0.2.5→0.2.6、
+//     pet-speech.js 0.1.0→0.1.1、pet-nest.css 0.0.21→0.0.22;
+//     room-sandbox/index.html 里 room-character-store.js 0.2.1→0.2.2、main.js pose74→pose75。
+const CACHE_VERSION = 'v0.2.222.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
