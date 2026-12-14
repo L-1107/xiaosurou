@@ -166,6 +166,27 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 5.02 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.02</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">你让他去哪儿，他现在真的会去了</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>现在AI男娃卡浴室里了，浴室是他自动巡视进去的，然后我进去找他，跟他对话让他去客厅，就死活去不了，AI角色的指令系统没了吗还是什么原因，试了无数次都没动，一直在说自己出去了出去了</strong>」。</li>
+          <li><strong>指令系统没坏，我实测过了</strong> —— 从浴室走到客厅的命令，实跑是 <strong>ok=true</strong>、门口那个坐标也走得到。真凶是<strong>指令压根没被认出来，而且全程静默</strong>：识别不出来只有一行控制台日志，执行失败也没人告诉你，所以你就只看见他嘴上说「我出去了」，人纹丝不动。</li>
+          <li><strong>猫早就有这本事，男娃没有</strong> —— 猫是<strong>规则认指令</strong>的：听见「去花园」「过来」这种话直接就走了，根本不指望模型。男娃之前<strong>只有「等模型自己发命令」这一条路</strong>，模型这次没配合，就只剩一张嘴。现在给男娃补上了同一条路 —— <strong>你说「去客厅」「回卧室睡觉」「出来」「过来」「回来」，他直接就走了</strong>，不等模型。</li>
+          <li><strong>跨房间一气呵成了</strong> —— 你说的那个「泡完澡回卧室」以前确实要分两句（先去客厅，再去卧室），因为<strong>屋里的门全挂在客厅</strong>，浴室跟卧室之间没有直达的门。现在它会<strong>自己算路</strong>：<strong>浴室 → 客厅 → 卧室</strong>，一条指令走到底，中间不停。你不用再补第二句。</li>
+          <li><strong>泡完澡也能出来</strong> —— 以前泡澡时人是<strong>卡在浴缸槽位上</strong>的，那个位置走不了，寻路必然失败，所以他出不来。现在换房前先让他<strong>从缸里出来</strong>，实在走不到门口就把他挪到门口再跨房 —— <strong>宁可瞬移，也不会卡在原地不动</strong>。</li>
+          <li><strong>他不在你眼前的那间房时</strong> —— 小屋一次只装一间房，他不在画面里就没什么动画可看。这种情况会<strong>直接换过去</strong>（你要是正看着客厅，他会突然出现在客厅）。</li>
+          <li><strong>失败会说话</strong> —— 以后命令没执行成，屋里会冒一句「<strong>他没能走到…</strong>」，不会再闷声不响。</li>
+          <li><strong>不会误伤</strong> —— 「你回卧室了吗？」「我们去花园玩吧好不好？」「你回卧室了」这种<strong>问句、商量、闲聊一律不触发</strong>，他不会被你随口一句话就支走。</li>
+        </ul>
+      </div>
+    </div>
+
     <!-- 5.01 版本 -->
     <div class="version-card">
       <div class="version-header">

@@ -817,6 +817,11 @@
     lines.push('    ⚠️ 别用别间房的家具直接 `use` —— 跨房间要先 `enter` 过去, 再 `use`。');
     lines.push('  · `say`  —— 说一句话（会冒在你头顶的气泡里）。`{"type":"room_action","action":"say","text":"我坐这儿歇会儿"}`');
     lines.push('  · `stop` —— 停下当前动作。`{"type":"room_action","action":"stop"}`');
+    lines.push('- 用户【明确让你去某间房】的时候 (比如「去客厅」「回卧室睡觉」), 一定要发一条 `enter` 指令:');
+    lines.push('  `{"type":"room_action","action":"enter","door_id":"门id","room_id":"目标房间"}`');
+    lines.push('  ⚠️ `room_id` 也要写 (home/bedroom/study/bathroom/garden) —— 屋里是星形结构,');
+    lines.push('     从浴室直接回不了卧室, 系统会自己绕客厅走过去, 你只要把目标房间说清楚。');
+    lines.push('  ⚠️ 光说「我这就过去」却不发 `enter` 指令 = 他只会嘴上说, 人在原地不动。');
     lines.push('- 用 `room_action` 之后，请在同一条 text 里顺带提一句这件小事，让它像是真的发生在你们之间。');
     lines.push('- 不要每轮都发指令 —— 你在小屋里本来就是自己在过日子，按你当天的想法来。');
     lines.push('');
@@ -1186,6 +1191,341 @@
     postToFrame({ type: 'room:notice', text: String(text || '') });
   }
 
+  // ---------------------------------------------------------------- 用户命令 (规则认, 不等模型)
+
+  /**
+   * 房间关键词 → 房间 id (用户说的中文 → 屋里的房间)。
+   *
+   * 【为什么要这一套】2026-12-14 用户原话:
+   *   「AI男娃卡浴室里了……跟他对话让他去客厅, 就死活去不了, 一直在说自己出去了出去了」
+   *   根因: 男娃只有「指望模型自己输出 room_action」这一条路 ——
+   *   模型这次没配合 (或者输出的形式解析器认不出), 就只剩一张嘴。
+   *   宠物 (猫) 早就有这条路 (RoomPetProactive.parsePetCommand), 男娃没有。
+   *   → 这里照抄宠物那套: 【规则认 → 直接调命令】, 不等模型。
+   */
+  var COMPANION_ROOM_WORDS = [
+    { id: 'garden', words: ['花园', '院子', '阳台'] },
+    { id: 'bedroom', words: ['卧室', '次卧'] },
+    { id: 'study', words: ['书房', '工作室'] },
+    { id: 'bathroom', words: ['浴室', '卫生间', '洗手间', '厕所'] },
+    { id: 'home', words: ['客厅', '大厅', '起居室'] }
+  ];
+
+  /** 「让他过去」的动词。 */
+  var COMPANION_GO_WORDS = /(去|到|回|过来|过去|走进|出来|出去|溜|跑|钻|回屋)/;
+
+  /**
+   * 看用户这句话里有没有「让他去哪」。
+   *
+   * @param {string} text 用户原话
+   * @param {object} state 屋子状态 (用来找用户现在在哪间房)
+   * @returns {object|null} { kind:'enter', roomId, label }
+   */
+  /**
+   * 认出「让他去哪」—— 【同步】, 不需要屋子状态。
+   *
+   * 「过来 / 到我这儿」这种要看用户在哪间房的, 这里先返回 toOwner 标记,
+   * 由 parseCompanionCommand 补上 roomId。
+   *
+   * @param {string} text 用户原话
+   * @returns {object|null} { kind:'enter', roomId?, toOwner?, label }
+   */
+  function recognizeCompanionCommand(text) {
+    var body = String(text == null ? '' : text);
+    if (!body) return null;
+
+    // 征询语气不是命令 —— 「我们去花园玩吧好不好?」这种该由 AI 自己回话决定
+    if (/(好不好|行不行|行吗|可以吗|好吗|可不可以)\s*[?？]?\s*$/.test(body)) return null;
+    // 陈述不是命令 —— 「你回卧室了」是在说他去过哪, 不是让他去
+    if (/^你.{0,12}了\s*[?？]?\s*$/.test(body)) return null;
+    // 问句不是命令 —— 「你回卧室了吗?」不该把他赶回卧室
+    if (/吗\s*[?？]?\s*$/.test(body)) return null;
+
+    // ① 「过来 / 到我这儿」→ 去用户现在所在的那间房
+    if (/(到我(这|那)儿|到我这里|到我身边|过来|回来|回我这|来我|到我旁)/.test(body)) {
+      return { kind: 'enter', toOwner: true, label: '到你那儿' };
+    }
+
+    // ② 有没有点名某间房
+    var hitEntry = null;
+    for (var r = 0; r < COMPANION_ROOM_WORDS.length; r++) {
+      var entry = COMPANION_ROOM_WORDS[r];
+      for (var w = 0; w < entry.words.length; w++) {
+        if (body.indexOf(entry.words[w]) >= 0) { hitEntry = entry; break; }
+      }
+      if (hitEntry) break;
+    }
+
+    // ③ 「出来 / 出去 / 回屋」→ 回客厅 (反向房的主出口都是客厅)
+    if (!hitEntry && /(出来|出去|回客厅|回屋|回主屋)/.test(body)) {
+      return { kind: 'enter', roomId: 'home', label: '回客厅' };
+    }
+
+    // ④ 「去花园 / 回卧室 / 到书房」→ 去那间房
+    if (hitEntry && COMPANION_GO_WORDS.test(body)) {
+      return {
+        kind: 'enter',
+        roomId: hitEntry.id,
+        label: '去' + (ROOM_LABELS[hitEntry.id] || hitEntry.id)
+      };
+    }
+    return null;
+  }
+
+  /**
+   * 认出「让他去哪」并补上目标房间 (要屋子状态时用)。
+   * @param {string} text 用户原话
+   * @param {object} state 屋子状态
+   * @returns {object|null} { kind:'enter', roomId, label }
+   */
+  function parseCompanionCommand(text, state) {
+    var cmd = recognizeCompanionCommand(text);
+    if (!cmd) return null;
+    if (!cmd.toOwner) return cmd;
+    var chars = (state && state.characters) || [];
+    for (var i = 0; i < chars.length; i++) {
+      if (chars[i] && chars[i].id === 'owner' && chars[i].current_room) {
+        return { kind: 'enter', roomId: chars[i].current_room, label: cmd.label };
+      }
+    }
+    return null;   // 不知道用户在哪间房 → 不乱动
+  }
+
+  /**
+   * 房间寻路 (BFS) —— 从 from 走到 to 要依次经过哪几间房。
+   *
+   * 【为什么要寻路】2026-12-14 用户原话:
+   *   「晚上我们在浴室泡了澡, 说要回卧室睡觉了…… 他一定回不了卧室,
+   *     他只能先去客厅, 下一句话再发指令去卧室, 这种跨两个房间的,
+   *     就不能一气呵成直接让他自己去客厅再去卧室吗」
+   *   → 屋子是【星形拓扑】: 所有门都挂在客厅, 浴室跟卧室之间没有直达的门。
+   *   → 所以必须算路径, 一条指令走到底 (浴室 → 客厅 → 卧室), 中间不停。
+   *
+   * @returns {Array<string>|null} 要依次经过的房间 id (不含起点); null = 走不到
+   */
+  function findRoomPath(houseMap, from, to) {
+    if (!from || !to || from === to) return [];
+    var adj = {};
+    function link(a, b) {
+      if (!a || !b) return;
+      if (!adj[a]) adj[a] = [];
+      if (adj[a].indexOf(b) < 0) adj[a].push(b);
+      if (!adj[b]) adj[b] = [];
+      if (adj[b].indexOf(a) < 0) adj[b].push(a);
+    }
+    var list = houseMap || [];
+    for (var i = 0; i < list.length; i++) {
+      var room = list[i];
+      if (!room || !room.roomId) continue;
+      var doors = room.doors || [];
+      for (var d = 0; d < doors.length; d++) {
+        var door = doors[d];
+        if (!door) continue;
+        link(room.roomId, door.targetRoom || door.to || '');
+      }
+    }
+    if (!adj[from] || !adj[to]) return null;
+    var prev = {};
+    var seen = {};
+    var queue = [from];
+    seen[from] = true;
+    while (queue.length) {
+      var cur = queue.shift();
+      if (cur === to) break;
+      var nexts = adj[cur] || [];
+      for (var n = 0; n < nexts.length; n++) {
+        if (seen[nexts[n]]) continue;
+        seen[nexts[n]] = true;
+        prev[nexts[n]] = cur;
+        queue.push(nexts[n]);
+      }
+    }
+    if (!seen[to]) return null;
+    var path = [];
+    var cursor = to;
+    var guard = 0;
+    while (cursor !== from && guard < 50) {
+      guard++;
+      path.unshift(cursor);
+      cursor = prev[cursor];
+      if (!cursor) return null;
+    }
+    return cursor === from ? path : null;
+  }
+
+  /**
+   * 让 companion 走到另一间房 —— 【支持多跳】。
+   *
+   * @param {string} targetRoomId 目标房间 id (home/bedroom/study/bathroom/garden)
+   * @param {{doorId?:string, label?:string}} opts
+   * @returns {Promise<object>} { ok, from, to, path, steps }
+   */
+  async function travelCompanionTo(targetRoomId, opts) {
+    var o = opts || {};
+    var target = String(targetRoomId || '').trim();
+    if (!frame || !ready) return { ok: false, error: 'room_not_open' };
+
+    // 当前房间 —— 【读 companion 自己的 current_room, 不是场景房间】
+    //   场景房间 = 用户正在看哪间房; companion 可能不在那儿 (他在浴室, 用户在客厅看)。
+    //   2026-12-14 用户实测「卡在浴室里出不来」—— 这里读错就找不到出路。
+    var curRoom = '';
+    var sceneRoom = '';
+    try {
+      var s = await requestCommand({ kind: 'state' }, 6000);
+      if (s && s.ok && s.state) {
+        if (s.state.scene) sceneRoom = String(s.state.scene.id || '');
+        var cs = s.state.characters || [];
+        for (var ci = 0; ci < cs.length; ci++) {
+          if (cs[ci] && cs[ci].id === 'companion') {
+            curRoom = String(cs[ci].current_room || cs[ci].room || '');
+            break;
+          }
+        }
+      }
+    } catch (e) { /* ignore */ }
+    if (!curRoom) curRoom = sceneRoom;
+
+    // 全屋地图 (算路径用)
+    var houseMap = null;
+    try {
+      if (typeof global.gardenRoomHouseMap === 'function') houseMap = await global.gardenRoomHouseMap();
+    } catch (e) { houseMap = null; }
+
+    // 只有门 id 没有房间名 → 从全屋地图反查它通往哪
+    if (!target && o.doorId && houseMap) {
+      for (var hi = 0; hi < houseMap.length && !target; hi++) {
+        var hdoors = houseMap[hi].doors || [];
+        for (var hj = 0; hj < hdoors.length; hj++) {
+          if (hdoors[hj] && hdoors[hj].id === o.doorId) {
+            target = String(hdoors[hj].targetRoom || hdoors[hj].to || '');
+            break;
+          }
+        }
+      }
+    }
+    if (!target) return { ok: false, error: 'unknown_target' };
+    if (curRoom && target === curRoom) {
+      return { ok: true, moved: false, from: curRoom, to: target, steps: [] };
+    }
+
+    // companion 不在用户正在看的这间房 → 沙盒一次只装一间房, 他不在画面里,
+    //   走不到门口 (用户也看不见动画) → 直接改记录瞬移过去 (跟宠物 travelPet 一个路子)。
+    if (curRoom && sceneRoom && curRoom !== sceneRoom) {
+      var inst = null;
+      try {
+        inst = await requestCommand({ kind: 'companionTravel', roomId: target }, 15000);
+      } catch (e) {
+        inst = { ok: false, error: String((e && e.message) || e) };
+      }
+      if (!inst || !inst.ok) {
+        return { ok: false, error: (inst && inst.error) || 'travel_failed', from: curRoom, to: target, steps: [] };
+      }
+      return {
+        ok: true, moved: true, instant: true, from: curRoom, to: target, path: [],
+        steps: [{ to: target, ok: true, instant: true }]
+      };
+    }
+
+    var startRoom = curRoom;   // 起点 (循环里 curRoom 会被更新成终点)
+    // 算路径 —— 走不到就试一步 (houseMap 还没好的时候也不至于直接放弃)
+    var path = findRoomPath(houseMap, curRoom, target);
+    if (!path || !path.length) path = [target];
+
+    var steps = [];
+    for (var pi = 0; pi < path.length; pi++) {
+      var next = path[pi];
+      var r = null;
+      try {
+        // 🔴 2026-12-14: 他不在用户正在看的这间房 → 沙盒一次只装一间房,
+        //   画面里没有他的 actor, 走不到门口 → 只能瞬移 (用户也看不见动画)。
+        //   同场景时走正常流程: 走到门口 → 跨房 (用户看得见他走出去)。
+        var sameScene = !sceneRoom || curRoom === sceneRoom;
+        if (sameScene) {
+          r = await requestCommand({ kind: 'enterDoor', doorId: '', roomId: next }, 25000);
+        } else {
+          r = await requestCommand({ kind: 'companionTravel', roomId: next }, 15000);
+        }
+      } catch (e) {
+        r = { ok: false, error: String((e && e.message) || e) };
+      }
+      var stepOk = !!(r && r.ok);
+      // ⚠️ embed-bridge 的回包是 { ok:true, state:<命令返回值> } ——
+      //   walked / teleported 藏在 state 里, 直接读 r.walked 永远是 undefined。
+      var st = r && (r.state || r);
+      steps.push({
+        to: next,
+        ok: stepOk,
+        walked: !!(st && st.walked),
+        teleported: !!(st && st.teleported),
+        error: (r && r.error) || (st && st.error) || null
+      });
+      curRoom = next;   // 下一跳的起点 (他现在已经在这间房了)
+      if (!stepOk) {
+        return {
+          ok: false, error: (r && r.error) || 'travel_failed',
+          from: startRoom, to: target, steps: steps
+        };
+      }
+    }
+    return { ok: true, moved: true, from: startRoom, to: target, path: path, steps: steps };
+  }
+
+  /**
+   * 执行一条用户直接下的「让他去哪」命令 (规则认出来的)。
+   * @param {object} cmd { kind:'enter', roomId, label }
+   */
+  async function runCompanionCommand(cmd) {
+    if (!cmd || cmd.kind !== 'enter' || !cmd.roomId) return null;
+    try {
+      var r = await travelCompanionTo(cmd.roomId, { label: cmd.label });
+      if (r && r.ok) {
+        console.log('[花园小屋] 用户让他' + (cmd.label || '去别处') + ':', JSON.stringify(r));
+      } else {
+        console.warn('[花园小屋] 命令没执行成:', JSON.stringify(r));
+        notifyRoom('他没能走到' + (cmd.label || '那间房') + '。');
+      }
+      return r;
+    } catch (e) {
+      console.warn('[花园小屋] 命令出错:', (e && e.message) || e);
+      notifyRoom('他这会儿走不过去。');
+      return null;
+    }
+  }
+
+  /** 当前会话里用户最后说的那句话 (同步取, 给规则层用)。 */
+  function lastUserText() {
+    try {
+      var chatId = (global.state && global.state.activeChatId) || '';
+      if (!chatId) return '';
+      var chat = (global.state && global.state.chats && global.state.chats[chatId]) || null;
+      if (!chat || !Array.isArray(chat.history)) return '';
+      for (var i = chat.history.length - 1; i >= 0; i--) {
+        var m = chat.history[i];
+        if (m && m.role === 'user' && typeof m.content === 'string' && m.content.trim()) {
+          return m.content;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  /**
+   * 规则层入口: 读用户最后那句话 → 认出「让他去哪」→ 直接执行。
+   *
+   * ⚠️ 不等模型 —— 模型只负责回话, 走路这件事规则说了算。
+   */
+  async function runCompanionRule() {
+    var text = lastUserText();
+    if (!text) return null;
+    var cmd = null;
+    try {
+      var st = await requestCommand({ kind: 'state' }, 6000);
+      cmd = parseCompanionCommand(text, (st && st.ok) ? st.state : null);
+    } catch (e) { cmd = null; }
+    if (!cmd) return null;
+    return runCompanionCommand(cmd);
+  }
+
   // ---------------------------------------------------------------- 对外接口
 
   /**
@@ -1198,7 +1538,7 @@
       case 'move': return { kind: 'move', target: action.target };
       case 'use': return { kind: 'use', furnitureId: action.furnitureId, interaction: action.interaction || undefined };
       case 'say': return { kind: 'say', text: action.text };
-      case 'enter': return { kind: 'enterDoor', doorId: action.doorId, roomId: action.roomId || '' };
+      case 'enter': return { kind: 'enterDoor', doorId: action.doorId || '', roomId: action.roomId || '' };
       case 'stop': return { kind: 'stop' };
       default: return null;
     }
@@ -1217,13 +1557,31 @@
     if (!frame) return [];
     var results = [];
     for (var i = 0; i < actions.length; i++) {
-      var cmd = actionToCommand(actions[i]);
-      if (!cmd) { results.push({ ok: false, error: 'unknown_action' }); continue; }
+      var action = actions[i];
       var r;
+      // 🔴 2026-12-14: enter 走【多跳】—— 浴室 → 客厅 → 卧室, 一条指令走到底。
+      if (action && action.action === 'enter') {
+        try {
+          r = await travelCompanionTo(action.roomId || '', { doorId: action.doorId || '' });
+        } catch (e) {
+          r = { ok: false, error: String((e && e.message) || e) };
+        }
+        results.push(r);
+        if (!r || !r.ok) console.warn('[花园小屋] 换房没成:', JSON.stringify(r));
+        refreshContext();
+        continue;
+      }
+      var cmd = actionToCommand(action);
+      if (!cmd) { results.push({ ok: false, error: 'unknown_action' }); continue; }
       try {
         r = await requestCommand(cmd, 20000);
       } catch (e) {
         r = { ok: false, error: String((e && e.message) || e) };
+      }
+      results.push(r);
+      // 动作跑完, 顺手刷新一下上下文 (位置/家具状态变了)
+      if (cmd.kind !== 'describe' && cmd.kind !== 'state') {
+        refreshContext();
       }
       results.push(r);
       // 动作跑完, 顺手刷新一下上下文 (位置/家具状态变了)
@@ -1286,6 +1644,32 @@
   /** 执行一批解析出来的动作 (AI 回复里的 room_action)。 */
   global.gardenRoomRunActions = function (actions) {
     return runActions(actions);
+  };
+
+
+  /**
+   * 规则层入口 (给 ai-response.js 调): 认用户最后那句话里的「让他去哪」并执行。
+   *
+   * ⚠️ 调用时机必须在【气泡冒完之后】—— 气泡先冒, 命令后走 (跟宠物那条一样)。
+   */
+  global.gardenRoomRunCompanionRule = function () {
+    return runCompanionRule();
+  };
+  /** 当前会话里用户最后说的那句话 (同步)。 */
+  global.gardenRoomLastUserText = function () {
+    return lastUserText();
+  };
+  /** 同步认出「让他去哪」(不需要屋子状态) —— 给 ai-response.js 判断「要不要让模型那条 enter 靠边」。 */
+  global.gardenRoomRecognizeCompanionCommand = function (text) {
+    return recognizeCompanionCommand(text);
+  };
+  /** 只认不执行 (给测试/调试用)。 */
+  global.gardenRoomParseCompanionCommand = function (text, state) {
+    return parseCompanionCommand(text, state);
+  };
+  /** 房间寻路 (给测试用)。 */
+  global.gardenRoomFindRoomPath = function (houseMap, from, to) {
+    return findRoomPath(houseMap, from, to);
   };
 
   /**

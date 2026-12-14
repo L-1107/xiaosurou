@@ -3565,6 +3565,36 @@
 //     room-character-store.js 0.1.3→0.1.4、room-character-ui.js 0.2.5→0.2.6、
 //     pet-speech.js 0.1.0→0.1.1、pet-nest.css 0.0.21→0.0.22;
 //     room-sandbox/index.html 里 room-character-store.js 0.2.1→0.2.2、main.js pose74→pose75。
+// 2026-12-14 v0.2.224.0 —— 男娃「你让他去哪他就去哪」: 规则认指令 + 跨房间一气呵成
+//   用户原话:「现在AI男娃卡浴室里了, 浴室是他自动巡视进去的, 然后我进去找他,
+//     跟他对话让他去客厅, 就死活去不了…… 一直在说自己出去了出去了」
+//   追加原话:「晚上我们在浴室泡了澡, 说要回卧室睡觉了, 这时候我让AI先走,
+//     他一定回不了卧室, 他只能先去客厅, 下一句话再发指令去卧室, 这种跨两个房间的,
+//     就不能一气呵成直接让他自己去客厅再去卧室吗」
+//   · 机制没坏 (探针实测): enterDoor 从浴室→客厅 ok=true、门口 (12,60) 能走到。
+//     真因是【指令没被生成/没被认出来】, 而且全程静默 —— 用户和 AI 都不知道失败。
+//   · 宠物早就有「规则认指令」那条路 (parsePetCommand), 男娃没有 —— 全靠模型自发
+//     输出 room_action。模型这次没配合, 就只剩一张嘴。
+//   · room-host.js: 新增 recognizeCompanionCommand (同步) + parseCompanionCommand
+//     (带状态) + findRoomPath (BFS 寻路) + travelCompanionTo (多跳执行)。
+//     用户说「去客厅/回卧室睡觉/出来/过来/回来」→ 直接调命令, 不等模型。
+//     问句 («你回卧室了吗?») / 征询语气 («好不好») / 陈述句 («你回卧室了») 不误伤。
+//   · 屋里是星形拓扑 (所有门都挂客厅) → 浴室回卧室要经客厅。findRoomPath 算路径,
+//     一条指令走到底 (浴室 → 客厅 → 卧室), 不用分两句。
+//   · RoomServiceClient.js: enterDoor 的 roomId 现在是【目标房间】(可只给房间名,
+//     按目标房间在当前房间里反查那扇门); 换房前先 stopActor (退出泡澡/坐躺);
+//     走不到门口就把他挪到门口再跨房 (泡澡时位置卡在浴缸槽位上 → findPath 找不到路);
+//     新增 travelCompanion (不在同一场景时瞬移)。
+//   · room-action-directive.js: enter 只给 room_id 也认 (以前整条丢弃)、中文房间名归一、
+//     action 里写房间名也当 enter、别名补 enterroom/换房。
+//   · ai-response.js: 规则接管换房时跳过模型那条 enter (免得两边打架);
+//     命令在【气泡之后】执行 —— 气泡先冒, 命令后走 (跟宠物那条一样)。
+//   · 失败不再静默: 命令没执行成时屋里会冒一句「他没能走到…」。
+//   ⚠️ CACHE_VERSION 必须 bump: room-host.js / room-action-directive.js / ai-response.js /
+//     RoomServiceClient.js / embed-bridge.js 都在预缓存清单里。
+//   ?v= bump: ai-response.js 0.0.80→0.0.81、room-host.js 0.4.1→0.4.2、
+//     room-action-directive.js 0.1.0→0.1.1; room-sandbox/index.html 里
+//     embed-bridge.js 0.5.0→0.5.1; main.js 里 RoomServiceClient.js store5→store6。
 // 2026-12-14 v0.2.223.0 —— 「我的人物」上传页: 素材能自己再缩放移动 + 组内统一大小
 //   用户原话:「我们内置动作图片倒是可以调好了再上, 后续别的用户替换的图片,
 //   传进去就大小不等, 很可能位置、大小不太满意, 能不能搞一个像家庭影院那种,
@@ -3588,7 +3618,7 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面三个模块 + room-character.css 都在预缓存清单里。
 //   ?v= bump: room-character-spec.js 0.1.4→0.1.5、room-character-store.js 0.1.4→0.1.5、
 //     room-character-ui.js 0.2.6→0.2.7、room-character.css 0.1.0→0.1.1。
-const CACHE_VERSION = 'v0.2.223.0';
+const CACHE_VERSION = 'v0.2.224.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

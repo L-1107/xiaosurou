@@ -1734,6 +1734,29 @@ ${interjectionList}
         execActions.push(a);
       }
     }
+    // 🔴 2026-12-14: 用户直接下的「让他去哪」→ 【规则认】, 不指望模型。
+    //   根因: 男娃只有「模型自发输出 room_action」这一条路 ——
+    //   模型这次没配合 (或输出的形式解析器认不出), 就只剩一张嘴说「我出去了」,
+    //   人纹丝不动 (用户 2026-12-14 实测: 卡在浴室里出不来)。
+    //   → 这里先同步认一次用户最后那句话, 认出来了就由规则接管换房。
+    var userRoomCommand = null;
+    try {
+      if (typeof window.gardenRoomLastUserText === 'function'
+          && typeof window.gardenRoomRecognizeCompanionCommand === 'function') {
+        userRoomCommand = window.gardenRoomRecognizeCompanionCommand(window.gardenRoomLastUserText());
+      }
+    } catch (e) { userRoomCommand = null; }
+
+    // 规则接管了 → 模型这一轮自己发的 enter 就别重复执行 (免得两边打架)。
+    if (userRoomCommand && execActions.length) {
+      var keptActions = [];
+      for (var ea = 0; ea < execActions.length; ea++) {
+        if (execActions[ea] && execActions[ea].action === 'enter') continue;
+        keptActions.push(execActions[ea]);
+      }
+      execActions = keptActions;
+    }
+
     if (execActions.length && typeof window.gardenRoomRunActions === 'function') {
       try { window.gardenRoomRunActions(execActions); }
       catch (e) { console.warn('[小屋指令] 执行失败:', e); }
@@ -1755,6 +1778,12 @@ ${interjectionList}
       if (texts.length) {
         try { window.gardenRoomSpeak(texts.join('\n')); } catch (e) { /* noop */ }
       }
+    }
+
+    // 🔴 2026-12-14: 规则执行 (异步, 不 await) —— 【气泡先冒, 命令后走】。
+    //   顺序很重要: 反过来的话他先换房, 气泡就冒在空气里了 (宠物那条踩过)。
+    if (userRoomCommand && typeof window.gardenRoomRunCompanionRule === 'function') {
+      try { window.gardenRoomRunCompanionRule(); } catch (e) { /* ignore */ }
     }
     return out;
   }

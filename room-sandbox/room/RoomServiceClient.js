@@ -595,6 +595,31 @@ export class RoomServiceClient {
     return this.buildSnapshot();
   }
 
+  /**
+   * 从 preload 缓存里取某间房某角色的【种子位置】。
+   *
+   * 【为什么必须有】2026-12-14: 换房/瞬移时如果不写落点, record.positions[target]
+   *   就是空的 → actor 落在 (0,0) (那儿不可走) → findPath 从不可走的起点出发
+   *   必然失败 → 他就永远走不到门口, 只能瞬移 (用户要走路动画)。
+   *
+   * @param {string} roomId
+   * @param {string} characterId
+   * @returns {{x:number,y:number}|null}
+   */
+  seedPositionFor(roomId, characterId) {
+    try {
+      const scene = this.scene();
+      const initial = scene?.cache?.json?.get(`room-${roomId}-initial`);
+      const chars = initial?.characters ?? [];
+      for (const c of chars) {
+        if (c && c.id === characterId && c.position) {
+          return { x: Number(c.position.x), y: Number(c.position.y) };
+        }
+      }
+    } catch (_e) { /* ignore */ }
+    return null;
+  }
+
   /** room_stop 的替代: 取消移动/动作, 释放槽位, 回到 idle。 */
   async stopCompanion() {
     const scene = this.scene();
@@ -952,16 +977,87 @@ export class RoomServiceClient {
    *
    * 语义跟以前一致: companion 自己走到门边, 到了才跨房; **不带走用户视野**
    * (用户在客厅看着, companion 进了卧室, 画面必须留在客厅)。
+   *
+   * 🔴 2026-12-14 参数语义变了:
+   *   doorId   —— 门 id。**可以为空** (为空时按 roomId 在当前房间里反查那扇门)。
+   *   roomId   —— 【目标房间】(比如 "home" / "bedroom")。不是"当前房间"了!
+   *   fromRoom —— 回报用的"从哪间房来", 不传就用场景当前房间。
    */
-  async enterDoor(doorId, roomId = "") {
+  /**
+   * 让 companion 【瞬移】到另一间房 —— 不走路动画, 只改权威状态。
+   *
+   * 【什么时候用】沙盒一次只装一间房。companion 不在用户正在看的这间房时,
+   *   他根本不在画面里, 走不到门口 (用户也看不见动画) —— 这时直接改记录。
+   *   跟 travelPet (宠物) 一个路子。
+   */
+  async travelCompanion(roomId) {
     const scene = this.scene();
-    const door = this.findDoor(doorId);
-    if (!door) throw new Error(`door_not_found: ${doorId}`);
-    const targetRoom = door.targetRoom ?? door.to ?? null;
-    if (!targetRoom) throw new Error(`door_missing_target: ${doorId}`);
+    const target = String(roomId || "");
+    const record = this.ensureCharacterRecord("companion");
+    const from = record.room;
+    if (from === target) return { ok: true, moved: false, from, to: target, instant: true };
 
+    record.room = target;
+    // 落点写成【那间房的种子位置】—— 删成空的话 actor 会落在 (0,0) (不可走),
+    // 之后 findPath 找不到路 → 他走不了任何地方 (2026-12-14 踩过)。
+    const seed = this.seedPositionFor(target, "companion");
+    if (seed) record.positions[target] = seed;
+    else delete record.positions[target];
+    record.active_furniture_id = null;
+    record.interaction = null;
+    record.slot_id = null;
+    this.scheduleSave();
+    this.applyState(this.buildSnapshot());
+    return { ok: true, moved: true, instant: true, from, to: target, revision: this.lastRevision ?? null };
+  }
+
+  async enterDoor(doorId, roomId = "", fromRoom = "") {
+    const scene = this.scene();
+    // 🔴 2026-12-14: 宿主可能只知道【目标房间】, 不知道门 id。
+    //   根因: 用户说「去客厅 / 回卧室」时, 规则层拿到的就是房间名, 不是门 id;
+    //   而老代码只认门 id → 找不到门 → 整条指令失败 → AI 只会嘴上说「我出去了」。
+    //   → 现在: 门 id 为空时, 在【当前房间】的门里找那扇通往目标房间的。
+    let door = doorId ? this.findDoor(doorId) : null;
+    if (!door && roomId) {
+      const doors = scene?.currentDoors ?? [];
+      door = doors.find((d) => (d?.targetRoom ?? d?.to ?? null) === roomId) ?? null;
+    }
+    if (!door) throw new Error(`door_not_found: ${doorId || roomId}`);
+    const targetRoom = door.targetRoom ?? door.to ?? null;
+    if (!targetRoom) throw new Error(`door_missing_target: ${doorId || roomId}`);
+
+    // 走到门口。⚠️ 顺序很重要 (2026-12-14 踩过):
+    //   ① 先【照常走】—— 不动他的状态。正常站着时这样能走到, 用户看得见他走出去。
+    //   ② 走不通 → 说明他卡在家具槽位上 (泡澡/坐着, 那个位置不可走)
+    //      → 先退出当前状态, 再把位置还原回【退出之前】的地方, 然后再走一次。
+    //   ③ 还是走不通 → 把他【挪到门口】再跨房。宁可瞬移, 也不能卡住不动。
+    //      (跟 travelPet 一个哲学, 见本文件 walkPetToDoor)
+    let walked = false;
+    let teleported = false;
+    let stopped = false;
     if (door.approach) {
-      await this.walkCompanionTo({ x: door.approach.x, y: door.approach.y });
+      const approach = { x: door.approach.x, y: door.approach.y };
+      try {
+        await this.walkCompanionTo(approach);
+        walked = true;
+      } catch (_e) {
+        // 走不通 —— 多半是泡澡/坐着, 人卡在那个不可走的槽位上。
+        //   用户原话: 「晚上我们在浴室泡了澡, 说要回卧室睡觉了」
+        try {
+          const actor0 = scene?.actors?.get("companion");
+          const beforePos = (actor0 && actor0.state && actor0.state.position)
+            ? { x: actor0.state.position.x, y: actor0.state.position.y }
+            : null;
+          if (typeof scene.stopActor === "function") { scene.stopActor("companion"); stopped = true; }
+          // stopActor 会把位置归到「两格中间的半格」→ 还原回【stop 之前】的位置。
+          if (beforePos) this.teleportCompanionTo(beforePos.x, beforePos.y);
+          await this.walkCompanionTo(approach);
+          walked = true;
+        } catch (_e2) {
+          walked = false;
+          teleported = this.teleportCompanionTo(door.approach.x, door.approach.y);
+        }
+      }
     }
 
     const record = this.ensureCharacterRecord("companion");
@@ -972,7 +1068,10 @@ export class RoomServiceClient {
         y: Number(door.spawn.y),
       };
     } else {
-      delete record.positions[targetRoom];
+      // 同 travelCompanion: 没有 spawn 就用那间房的种子位置, 别删成空
+      const seed2 = this.seedPositionFor(targetRoom, "companion");
+      if (seed2) record.positions[targetRoom] = seed2;
+      else delete record.positions[targetRoom];
     }
     record.active_furniture_id = null;
     record.interaction = null;
@@ -985,8 +1084,11 @@ export class RoomServiceClient {
     return {
       ok: true,
       actor: "companion",
-      door_id: doorId,
-      from_room: roomId || scene?.currentRoomId || null,
+      door_id: door.id,
+      walked,
+      teleported,
+      stopped,
+      from_room: fromRoom || scene?.currentRoomId || null,
       to_room: targetRoom,
       spawn: door.spawn ?? null,
       revision: snapshot.revision,
@@ -1017,6 +1119,32 @@ export class RoomServiceClient {
   }
 
   /** 让 companion 走到目标格, 并等它真的走到 (前端的路径是逐帧跑的)。 */
+  /**
+   * 把 companion 直接挪到某个格子 (不走寻路) —— 走不过去时的兜底。
+   *
+   * 【为什么需要】2026-12-14: 用户原话「晚上我们在浴室泡了澡, 说要回卧室睡觉了」
+   *   → 泡澡时人的位置在浴缸槽位上 (不可走), findPath 找不到路 → 永远出不去。
+   *
+   * @returns {boolean} 挪成功没
+   */
+  teleportCompanionTo(x, y) {
+    const scene = this.scene();
+    const actor = scene?.actors?.get("companion");
+    if (!actor) return false;
+    const tile = { x: Number(x), y: Number(y) };
+    if (!Number.isFinite(tile.x) || !Number.isFinite(tile.y)) return false;
+    try {
+      const center = typeof scene.tileCenter === "function" ? scene.tileCenter(tile) : null;
+      if (center && actor.sprite) actor.sprite.setPosition(center.x, center.y);
+      actor.state.position = { x: tile.x, y: tile.y };
+      if (Array.isArray(actor.path)) actor.path.length = 0;
+      actor.state.action = "idle";
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
   async walkCompanionTo(tile) {
     const scene = this.scene();
     if (!scene) throw new Error("room_scene_not_ready");

@@ -127,8 +127,11 @@
           promise = client.useCompanionFurniture(cmd.furnitureId, cmd.interaction);
         } else if (kind === 'stop') {
           promise = client.stopCompanion();
+        } else if (kind === 'companionTravel') {
+          promise = client.travelCompanion(cmd.roomId);
         } else if (kind === 'enterDoor') {
-          promise = client.enterDoor(cmd.doorId, cmd.roomId);
+          // 2026-12-14: roomId 现在是【目标房间】; doorId 可以为空 (沙盒那边自己反查)。
+          promise = client.enterDoor(cmd.doorId || "", cmd.roomId || "", cmd.fromRoom || "");
         } else if (kind === 'say') {
           // who=owner → 用户自己头顶冒泡; 不带 who (或 companion) → AI 头顶冒泡;
           // who=pet (2026-12-12) → 宠物 (渺渺) 头顶冒【宠物名气泡】。

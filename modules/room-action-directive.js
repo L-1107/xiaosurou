@@ -38,12 +38,37 @@
   // 认得的 action (写进提示词的那一套)
   const VALID_ACTIONS = ['move', 'use', 'say', 'enter', 'stop'];
 
+  // 房间名归一 (2026-12-14) —— 用户/模型说的中文房间名 → 屋里的房间 id。
+  //   顺序有意义: 先中文后英文, 「阳台」归花园, 「大厅」归客厅。
+  const ROOM_ALIASES = [
+    ['客厅', 'home'], ['大厅', 'home'], ['起居室', 'home'], ['home', 'home'],
+    ['卧室', 'bedroom'], ['次卧', 'bedroom'], ['bedroom', 'bedroom'],
+    ['书房', 'study'], ['工作室', 'study'], ['study', 'study'],
+    ['浴室', 'bathroom'], ['卫生间', 'bathroom'], ['洗手间', 'bathroom'], ['厕所', 'bathroom'], ['bathroom', 'bathroom'],
+    ['花园', 'garden'], ['院子', 'garden'], ['阳台', 'garden'], ['garden', 'garden']
+  ];
+
+  /**
+   * 从一段文字里认房间名。认不出返回空串。
+   * @param {*} value
+   * @returns {string} 房间 id (home/bedroom/study/bathroom/garden) 或空串
+   */
+  function roomIdFromText(value) {
+    if (value == null) return '';
+    var v = String(value).trim().toLowerCase();
+    if (!v) return '';
+    for (var i = 0; i < ROOM_ALIASES.length; i++) {
+      if (v.indexOf(ROOM_ALIASES[i][0]) >= 0) return ROOM_ALIASES[i][1];
+    }
+    return '';
+  }
+
   // 模型有时写中文/近义词 → 归一到标准 action
   const ACTION_ALIASES = {
     move: 'move', '走动': 'move', '走': 'move', '过去': 'move', '移动': 'move', '前往': 'move', '去': 'move',
     use: 'use', '使用': 'use', '用': 'use', '互动': 'use', '坐下': 'use', '坐': 'use', '睡觉': 'use', '躺': 'use',
     say: 'say', '说话': 'say', '说': 'say', '台词': 'say', '气泡': 'say', '讲': 'say',
-    enter: 'enter', 'enterdoor': 'enter', '进门': 'enter', '进房间': 'enter', '换房间': 'enter',
+    enter: 'enter', 'enterdoor': 'enter', 'enterroom': 'enter', '进门': 'enter', '进房间': 'enter', '换房间': 'enter', '换房': 'enter',
     stop: 'stop', '停止': 'stop', '停': 'stop', '别动': 'stop'
   };
 
@@ -230,12 +255,23 @@
     if (y == null) y = pickNumber(fragment, ['y']);
 
     // action 归一
-    action = String(action || '').trim();
-    const lower = action.toLowerCase();
+    var rawAction = String(action || '').trim();
+    action = rawAction;
+    const lower = rawAction.toLowerCase();
     if (VALID_ACTIONS.indexOf(lower) >= 0) action = lower;
-    else if (ACTION_ALIASES[action]) action = ACTION_ALIASES[action];
+    else if (ACTION_ALIASES[rawAction]) action = ACTION_ALIASES[rawAction];
     else if (ACTION_ALIASES[lower]) action = ACTION_ALIASES[lower];
     else action = '';
+
+    // 🔴 2026-12-14: 模型有时直接把房间名写进 action (action='去客厅' / '客厅')
+    //   → 认出房间名就当成「进那间房」(认不出就还是空, 照旧丢掉)。
+    if (!action) {
+      var roomFromAction = roomIdFromText(rawAction);
+      if (roomFromAction) {
+        action = 'enter';
+        if (!roomId) roomId = roomFromAction;
+      }
+    }
 
     if (!action) return null;
 
@@ -267,8 +303,16 @@
     }
 
     if (action === 'enter') {
-      if (!doorId) return null;
-      return { action: 'enter', doorId: doorId, roomId: roomId || '' };
+      // 🔴 2026-12-14: 以前「没 door_id 就整条丢掉」——
+      //   AI 说「去客厅」时最自然的写法恰恰是给房间名 (room_id), 不是门 id;
+      //   于是整条指令被丢掉, AI 只剩一张嘴说「我出去了」, 人纹丝不动。
+      //   → 现在: 有 room_id 也认, 沙盒那边按目标房间在当前房间里反查那扇门。
+      var normRoom = roomIdFromText(roomId);
+      if (!doorId) {
+        if (!normRoom) return null;
+        return { action: 'enter', doorId: '', roomId: normRoom };
+      }
+      return { action: 'enter', doorId: doorId, roomId: normRoom };
     }
 
     if (action === 'stop') {
@@ -336,6 +380,8 @@
     strip: strip,
     findDirectiveSpans: findDirectiveSpans,
     parseFragment: parseFragment,
+    roomIdFromText: roomIdFromText,
+    ROOM_ALIASES: ROOM_ALIASES,
     VALID_ACTIONS: VALID_ACTIONS,
     ACTION_ALIASES: ACTION_ALIASES
   };
