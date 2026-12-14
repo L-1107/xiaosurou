@@ -447,7 +447,30 @@
   /** 「让它过去」的动词。 */
   var GO_WORDS = /(去|到|回|过来|过去|走进|溜|跑|钻|待在|窝在|上)/;
   /** 「跟东西互动」的动词。 */
-  var ACT_WORDS = /(坐|趴|躺|睡|窝|蹭|玩|待|趴着|躺下|歇)/;
+  // 🔴 2026-12-14 用户原话:「让它上眼前的沙发，浴缸，它进不去」
+  //   → 以前这张表里【没有「上」】→「上浴缸」「上沙发」压根不被当成互动指令 →
+  //     parsePetCommand 直接返回 null → 猫压根没收到命令 (看着就像「它进不去」)。
+  var ACT_WORDS = /(坐|趴|躺|睡|窝|蹭|玩|待|歇|上|爬|攀|钻|跳|靠|缩|到|去|回|搓|擦|刷|冲|洗|泡泡|澡)/;
+
+  /**
+   * 口语动作 → 猫能做的那个交互 (interaction)。
+   *
+   * 🔴 2026-12-14 用户原话:「我不是说上浴缸, 我是对它说让它去浴缸里泡泡,
+   *   或者叫它去洗澡澡这样的」
+   *   → 「去洗澡澡」这种嘴里【一个家具名都没有】, 光按家具名匹配永远认不出来。
+   *   → 所以加一层「按意思认」: 洗澡 = 泡澡(bathe) / 搓 = 搓泡泡(scrub) /
+   *     睡觉 = sleep / 歇躺 = rest / 坐靠 = sit, 再去全屋家具里找能做这动作的那件。
+   *   ⚠ 顺序: 意图表【不能】盖过家具名 —— 「去浴缸里泡泡」认的是【浴缸】, 不是「随便一个能泡澡的」。
+   */
+  var INTENT_ACTIONS = [
+    // ⚠ 顺序有讲究: 「搓搓泡泡」该去【浴室地垫】(scrub), 不是浴缸 (bathe);
+    //   所以带「搓/擦」的排前面, 「泡泡/洗澡」这种排后面。
+    { act: 'scrub', re: /(搓|搓搓|擦擦|刷刷|洗刷刷)/ },
+    { act: 'bathe', re: /(泡泡|泡个?澡|洗澡|洗个?澡|冲个?澡|沐浴|洗香香)/ },
+    { act: 'sleep', re: /(睡|睡觉|睡一觉|睡会|呼呼|困了)/ },
+    { act: 'rest', re: /(歇|歇会|歇一歇|躺躺|躺平|趴会儿|趴着)/ },
+    { act: 'sit', re: /(坐坐|坐下|靠靠|靠着)/ },
+  ];
 
   /**
    * 看用户这句话里有没有「让它去哪 / 跟什么互动」。
@@ -490,7 +513,104 @@
       }
     }
 
-    // ② 「去花园 / 到书房」→ 去那间房
+    // ② 「上浴缸 / 趴到床上 / 去沙发上」→ 跟那件家具互动
+    //
+    // 🔴 2026-12-14 用户原话:「让我它上眼前的沙发，浴缸，它进不去」
+    //   → 根因: 这段以前排在【去房间】后面, 而且只认「坐/趴/躺/睡」那几个动词
+    //     (没有「上」) → 「上浴缸」返回 null → 猫压根没收到命令。
+    //
+    // 【为什么排在房间前面】
+    //   「去浴室的浴缸上」应该理解成「上浴缸」, 不是「去浴室」——
+    //   家具名比房间名具体, 认到了家具就按家具算。
+    //   「去浴室」认不到任何家具名 → 自然落到下面的房间分支。
+    //
+    // 【为什么按最长 label 挑】
+    //   书房的「影院沙发」里也含「沙发」—— 只按出现顺序找的话,
+    //   「上影院沙发」会先撞上客厅的「沙发」。
+    if (ACT_WORDS.test(body)) {
+      var rooms = houseMap || [];
+      var best = null;
+      for (var rm = 0; rm < rooms.length; rm++) {
+        var list = rooms[rm].furniture || [];
+        for (var f = 0; f < list.length; f++) {
+          var item = list[f];
+          if (!item || !item.label) continue;
+          if (body.indexOf(item.label) < 0) continue;
+          if (!best || item.label.length > best.label.length) {
+            best = { item: item, roomId: rooms[rm].roomId, label: item.label };
+          }
+        }
+      }
+      if (best) {
+        // 2026-12-14: 用【宠物自己的】交互 (petInteractions) —— 家具自己的交互列表
+        //   里有些是猫做不了的 (泡澡/搓泡泡), 现在猫有自己那份。
+        // ⚠ 同 petSpots: 空数组是 truthy, 不能用 `||` 回退。
+        var acts = Array.isArray(best.item.petInteractions)
+          ? best.item.petInteractions
+          : (best.item.interactions || []);
+        var petAct = '';
+        for (var a = 0; a < acts.length; a++) {
+          if (!PET_NO_POSES[acts[a]]) { petAct = acts[a]; break; }
+        }
+        // 猫在这件家具上没有能做的动作 (吧凳) → 不认这件, 落到房间分支
+        if (petAct) {
+          return {
+            kind: 'wander',
+            furnitureId: best.item.id,
+            interaction: petAct,
+            roomId: best.roomId,
+            label: '在' + best.label + '上',
+          };
+        }
+      }
+
+      // 【按意思认】—— 嘴里没有家具名的时候走这条 (用户 2026-12-14:
+      //   「叫它去洗澡澡」)。先看这句话想让它干嘛, 再去全屋找能做这动作的那件家具。
+      var intent = null;
+      for (var ii = 0; ii < INTENT_ACTIONS.length; ii++) {
+        if (INTENT_ACTIONS[ii].re.test(body)) { intent = INTENT_ACTIONS[ii]; break; }
+      }
+      if (intent) {
+        var picks = [];
+        for (var rm2 = 0; rm2 < rooms.length; rm2++) {
+          var list2 = rooms[rm2].furniture || [];
+          for (var f2 = 0; f2 < list2.length; f2++) {
+            var it2 = list2[f2];
+            if (!it2 || !it2.label) continue;
+            var acts2 = Array.isArray(it2.petInteractions)
+              ? it2.petInteractions
+              : (it2.interactions || []);
+            if (acts2.indexOf(intent.act) < 0) continue;
+            picks.push({ item: it2, roomId: rooms[rm2].roomId, label: it2.label, interaction: intent.act });
+          }
+        }
+        if (picks.length) {
+          // 用户正待的那间房优先 (「让它坐下」→ 就近的那张沙发, 别跨屋)
+          var pick2 = picks[0];
+          var sceneRoom = '';
+          try {
+            var cs0 = (state && state.characters) || [];
+            for (var c0 = 0; c0 < cs0.length; c0++) {
+              if (cs0[c0] && cs0[c0].id === 'owner') { sceneRoom = cs0[c0].current_room || ''; break; }
+            }
+          } catch (e) { sceneRoom = ''; }
+          if (sceneRoom) {
+            for (var pk = 0; pk < picks.length; pk++) {
+              if (picks[pk].roomId === sceneRoom) { pick2 = picks[pk]; break; }
+            }
+          }
+          return {
+            kind: 'wander',
+            furnitureId: pick2.item.id,
+            interaction: pick2.interaction,
+            roomId: pick2.roomId,
+            label: '在' + pick2.label + '上',
+          };
+        }
+      }
+    }
+
+    // ③ 「去花园 / 到书房」→ 去那间房
     for (var r = 0; r < ROOM_WORDS.length; r++) {
       var entry = ROOM_WORDS[r];
       var hit = false;
@@ -506,37 +626,6 @@
       }
     }
 
-    // ③ 「趴到猫爬架上 / 睡到床上」→ 跟那件家具互动
-    if (ACT_WORDS.test(body)) {
-      var rooms = houseMap || [];
-      for (var rm = 0; rm < rooms.length; rm++) {
-        var list = rooms[rm].furniture || [];
-        for (var f = 0; f < list.length; f++) {
-          var item = list[f];
-          if (!item || !item.label) continue;
-          if (body.indexOf(item.label) < 0) continue;
-          // 2026-12-14: 用【宠物自己的】交互 (petInteractions) —— 家具自己的交互列表
-          //   里有些是猫做不了的 (泡澡/搓泡泡), 现在猫有自己那份。
-          // ⚠ 同 petSpots: 空数组是 truthy, 不能用 `||` 回退。
-          var acts = Array.isArray(item.petInteractions)
-            ? item.petInteractions
-            : (item.interactions || []);
-          var petAct = '';
-          for (var a = 0; a < acts.length; a++) {
-            if (!PET_NO_POSES[acts[a]]) { petAct = acts[a]; break; }
-          }
-          // 猫在这件家具上没有能做的动作 (吧凳) → 换下一件匹配的家具
-          if (!petAct) continue;
-          return {
-            kind: 'wander',
-            furnitureId: item.id,
-            interaction: petAct,
-            roomId: rooms[rm].roomId,
-            label: '在' + item.label + '上',
-          };
-        }
-      }
-    }
 
     return null;
   }
@@ -565,6 +654,26 @@
         return r;
       }
       if (cmd.kind === 'wander' && cmd.furnitureId) {
+        // 猫得【就在那间房】才上得了家具 (小屋一次只装一间房)。
+        //   不同房 → 先把它送过去, 再由它自己在那边安顿
+        //   (用户 2026-12-14:「它要不在我眼皮子底下, 我管它上不上家具」
+        //    → 同房才是要保证的; 不同房也别一声不吭)。
+        var petRoomNow = '';
+        try {
+          var stNow = await window.gardenRoomRequest({ kind: 'state' }, 8000);
+          var csNow = (stNow && stNow.ok && stNow.state.characters) || [];
+          for (var ci = 0; ci < csNow.length; ci++) {
+            if (csNow[ci] && csNow[ci].id === 'pet') {
+              petRoomNow = csNow[ci].current_room || '';
+              break;
+            }
+          }
+        } catch (e) { petRoomNow = ''; }
+        if (cmd.roomId && petRoomNow && petRoomNow !== cmd.roomId) {
+          var tv = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
+          console.log('[花园小屋·猫] 用户让它' + (cmd.label || '去玩') + ': 它先去' + (cmd.roomId || '') + ', ' + JSON.stringify(tv));
+          return { ok: true, action: 'travel', roomId: cmd.roomId, furnitureId: cmd.furnitureId };
+        }
         var w = await window.gardenRoomRequest({
           kind: 'petWander',
           furnitureId: cmd.furnitureId,
@@ -831,12 +940,29 @@
       //    noChat 这次【没有】传 → 宠物自己这句话会落进主聊天框
       //    (type 'pet_say' → AI 上下文里是「[宠物 渺渺] …」, 不会冒充男娃)。
       var after = await fetchState();
+      // 🔴 2026-12-14 用户原话:「宠物是无脑每10分钟巡视一次, 因为基本都不会跟宠物说话,
+      //   它需要定时冒泡说话」「宠物怎么能有什么聊天冷却呢？」
+      //   → 以前 patrolTick 里还压着一道「距上次说话至少 N 分钟」的门
+      //     (桌宠时代防重复留下的), 跟巡视自己的 10 分钟定时器【双重计时】→
+      //     你刚跟猫聊过天, 那一轮就被门挡住 → 只剩一条「从X溜达到Y」的播报,
+      //     猫自己一句话都没有。
+      //   → 巡视这条路 always=true: 到点就说, 不看上次什么时候说的。
+      //   → chat 显式传过去: 猫的话和巡视播报写进【同一个会话】, 聊天上文也就是那个会话的
+      //     (以前让 petSpeak 自己 currentChat() 猜, 猜到的会话可能跟播报不是同一个)。
+      var chatForSpeech = null;
+      try {
+        if (window.PetSpeech && typeof window.PetSpeech.currentChat === 'function') {
+          chatForSpeech = window.PetSpeech.currentChat();
+        }
+      } catch (e) { chatForSpeech = null; }
       var text = await window.PetSpeech.patrolTick({
         petId: row.id,
         // 2026-12-14: 屋里那只猫的身份直接传过去 —— 宠物屋里没领养过宠物时,
         //   resolvePetRow() 会合成一行兜底身份, 不该被 listPets() 挡掉。
         petRow: row,
         force: !!o.force,
+        always: true,       // 宠物巡视: 到点就说, 没有聊天冷却 (用户 2026-12-14 定的)
+        chat: chatForSpeech, // 显式指定会话 -> 猫的话跟播报进同一个, 上文对得上
         event: 'idle',
         silent: true,        // 不冒桌宠气泡 (屋里用宠物名气泡显示)
         promptExtras: { roomContext: petRoomContext(after || state, houseMap) },

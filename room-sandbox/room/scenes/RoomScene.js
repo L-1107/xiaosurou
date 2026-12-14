@@ -2766,20 +2766,7 @@ export class RoomScene extends Phaser.Scene {
       if (interaction === "sit_bar") return false;
       return true;
     }
-    // 🔴 2026-12-14 用户原话:「反正它很小一坨, 宠物什么动作都正常」
-    //   → 宠物不再被「没画这个姿势」挡住: 它用自己有的动作图顶上 (见 placeActorAtFurnitureAction)。
-    //   唯一例外: 吧凳 (sit_bar) —— 用户原话「好像只有吧凳放不下它, 吧凳就算了」。
-    if (actor?.state?.id === "pet") {
-      if (interaction === "sit_bar") return false;
-      return true;
-    }
-    // 🔴 2026-12-14 用户原话:「反正它很小一坨, 宠物什么动作都正常」
-    //   → 宠物不再被「没画这个姿势」挡住: 它用自己有的动作图顶上 (见 placeActorAtFurnitureAction)。
-    //   唯一例外: 吧凳 (sit_bar) —— 用户原话「好像只有吧凳放不下它, 吧凳就算了」。
-    if (actor?.state?.id === "pet") {
-      if (interaction === "sit_bar") return false;
-      return true;
-    }
+
     const role = this.characterPack.roles?.[actor.state.id];
     const outfit = role?.outfits?.[this.characterOutfitId(actor.state.id)];
     const actions = outfit?.frames?.actions;

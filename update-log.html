@@ -166,11 +166,30 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 5.06 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.06</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">宠物听得懂「去洗个澡」了；它每 10 分钟都会冒泡说话（带上你们刚聊的）</div>
+        <ul class="item-list">
+          <li><strong>先说「上不了浴缸和书房沙发」的真实原因</strong> —— <strong>不是它上不去，是它没听懂</strong>。引擎那边实测<strong>完全正常</strong>：它能上浴缸（趴进缸里、用它自己的动作图），也能上书房影院沙发。卡住的是<strong>指令识别</strong> —— 以前那张动词表里只有「坐/趴/躺/睡/窝/蹭/玩/待」，<strong>没有「上」</strong> → 「让它上浴缸」它压根没当成命令 → 猫站在原地一步不动 → 看着就像「它进不去」。</li>
+          <li><strong>顺带修掉三个连带的坑</strong> —— 「上影院沙发」以前会先撞上客厅的「沙发」（改成<strong>按最长的名字挑</strong>）；「去浴室的浴缸上」以前只被当成「去浴室」（改成<strong>家具比房间具体</strong>）；「坐吧凳」还是不行（你说了吧凳就算了）。</li>
+          <li><strong>口语也听得懂了</strong> —— 你的原话是「<strong>让它去浴缸里泡泡，或者叫它去洗澡澡</strong>」，这跟「上浴缸」根本不是一回事：「洗澡澡」这种<strong>嘴里一个家具名都没有</strong>，光按名字匹配永远认不出来。现在按<strong>意思</strong>认：<strong>洗澡/泡泡 → 浴缸、搓/擦 → 浴室地垫、睡觉 → 大床、歇/躺 → 它的窝、坐/靠 → 沙发</strong>。「搓搓泡泡」去地垫，「泡泡」去浴缸，不混。</li>
+          <li><strong>巡视不再有聊天冷却</strong> —— 你的原话：「<strong>宠物怎么能有什么聊天冷却呢？……宠物是无脑每10分钟巡视一次，因为基本都不会跟宠物说话，它需要定时冒泡说话</strong>」。以前巡视自己的定时器是 10 分钟，<strong>外面还压着一道「距上次说话至少 10 分钟」的门</strong>（桌宠时代防重复留下的）→ 你刚跟它聊过天，那一轮就被门挡住 → 只剩一条「从X溜达到Y」的播报，<strong>猫自己一句话都没有</strong>。现在<strong>到点就说</strong>，不看上次什么时候说的。</li>
+          <li><strong>它说话带上聊天上文了</strong> —— 以前让它自己挑会话（常常挑错）→ 现在<strong>跟巡视频报写进同一个会话</strong>，上下文就是你们刚聊的那段。实测它的提示词里确实带上了「爸爸妈妈最近在聊什么」和你说过的原话。</li>
+          <li><strong>跨房间的指令不再一声不吭</strong> —— 它不在那间房时，先把它送过去，而不是站在原地装没听见。</li>
+        </ul>
+      </div>
+    </div>
+
     <!-- 5.05 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v5.05</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-14</span>
       </div>
       <div class="section">
         <div class="section-title new">猫能待的地方是 7 件（不止 4 件）；「让它到我这儿来」，它真会走过来</div>

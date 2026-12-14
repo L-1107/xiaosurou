@@ -997,7 +997,11 @@
       const gapMs = Math.max(1, patrolIntervalMin()) * 60 * 1000;
 
       // 每只各自独立计时：只有到自己那 10 分钟到了的才是候选
-      let due = o.force
+      // 🔴 2026-12-14 用户原话:「宠物是无脑每10分钟巡视一次, 因为基本都不会跟宠物说话,
+      //   它需要定时冒泡说话」「宠物怎么能有什么聊天冷却呢？」
+      //   → always = 小屋巡视那条路: 到点就说, 不看「距上次说话」那道门。
+      //     (那道门是桌宠时代防重复留下的, 跟巡视自己的定时器双重计时 → 经常一句都不说。)
+      let due = (o.force || o.always)
         ? able.slice()
         : able.filter(r => now - lastSpokeAt(r.id) >= gapMs);
       if (!due.length) return null;

@@ -3664,7 +3664,32 @@
 //     embed-bridge.js / 3 个 initial-state.json 都在预缓存清单里。
 //   ?v= bump: room-pet-proactive.js 0.2.4→0.2.5、embed-bridge.js 0.5.1→0.5.2、
 //     RoomScene.js pose71→pose72、RoomServiceClient.js store6→store7、initial-state.json 14→15。
-const CACHE_VERSION = 'v0.2.227.0';
+// 2026-12-14 v0.2.228.0 —— 宠物听得懂口语 + 巡视到点就冒泡 (带聊天上文)
+//   用户原话:「我不是说上浴缸, 我是对它说让它去浴缸里泡泡, 或者叫它去洗澡澡这样的」
+//     「宠物怎么能有什么聊天冷却呢? ...宠物是无脑每10分钟巡视一次,
+//       因为基本都不会跟宠物说话, 它需要定时冒泡说话」
+//   · 根因 (实测, 不是「引擎不让它上」): 引擎层完全正常 —— 猫能上浴缸 (趴进缸里 +
+//     用自己的动作图), 也能上书房影院沙发; 卡住的是【指令识别】:
+//     动词表里没有「上」→ 「让它上浴缸」压根没被当成命令 → 猫站着不动 → 看着像「它进不去」。
+//   · room-pet-proactive.js:
+//     - 动词表补齐 (上/爬/攀/钻/跳/搓/擦/刷/洗/泡泡/澡...)
+//     - 家具分支提到房间分支【前面】(「去浴室的浴缸上」= 上浴缸, 不是「去浴室」)
+//     - 按【最长 label】匹配 (「上影院沙发」不该先撞上客厅的「沙发」)
+//     - 加【口语意图 → 动作】映射: 洗澡/泡泡=bathe(浴缸), 搓/擦=scrub(浴室地垫),
+//       睡=sleep(大床), 歇/躺=rest(猫窝), 坐/靠=sit(沙发)
+//     - 跨房间的指令先把它送过去, 不再一声不吭
+//   · 宠物巡视【没有聊天冷却】(用户 2026-12-14:「宠物是无脑每10分钟巡视一次」):
+//     巡视自己的定时器 10 分钟, 外面还压着一道「距上次说话至少 10 分钟」的门
+//     (桌宠时代防重复留下的) → 你刚跟它聊过天, 那轮就被门挡住 → 只剩一条「从X溜达到Y」的播报,
+//     猫自己一句话都没有。现在 always=true: 到点就说; 并显式传 chat →
+//     猫的话和巡视频报写进【同一个会话】, 上下文就是你们刚聊的那段。
+//   · pet-speech.js: patrolTick 认 always。
+//   · RoomScene.js: actorSupportsInteraction 里重复插了 3 段的宠物放行 → 留 1 段。
+//   ⚠️ CACHE_VERSION 必须 bump: room-pet-proactive.js / pet-speech.js /
+//     RoomScene.js 都在预缓存清单里。
+//   ?v= bump: room-pet-proactive.js 0.2.5→0.2.6、pet-speech.js 0.1.3→0.1.4、
+//     RoomScene.js pose72→pose73。
+const CACHE_VERSION = 'v0.2.228.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
