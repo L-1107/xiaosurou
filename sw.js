@@ -3618,7 +3618,15 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面三个模块 + room-character.css 都在预缓存清单里。
 //   ?v= bump: room-character-spec.js 0.1.4→0.1.5、room-character-store.js 0.1.4→0.1.5、
 //     room-character-ui.js 0.2.6→0.2.7、room-character.css 0.1.0→0.1.1。
-const CACHE_VERSION = 'v0.2.224.0';
+// 2026-12-14 v0.2.225.0 —— 宠物巡视间隔 15 分钟 → 10 分钟
+//   用户原话:「宠物巡视时间间隔改成10分钟算了，15太久了」
+//   · modules/room-pet-proactive.js: DEFAULT_INTERVAL_MIN 15 → 10
+//     (巡视定时器本身多久响一次)
+//   · modules/pet-speech.js: DEFAULT_INTERVAL_MIN 15 → 10
+//     (「距上次说话至少 N 分钟」那道门)
+//   ⚠️ CACHE_VERSION 必须 bump: 两个文件都在预缓存清单里。
+//   ?v= bump: room-pet-proactive.js 0.2.2→0.2.3、pet-speech.js 0.1.1→0.1.2。
+const CACHE_VERSION = 'v0.2.225.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

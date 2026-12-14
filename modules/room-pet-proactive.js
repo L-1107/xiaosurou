@@ -22,7 +22,7 @@
 //
 // 【API 压力: 没变大, 反而省了】
 //   · 心里话还是同一套后台活动槽位 (pet-speech.js 的 callModel),
-//     频率也还是 petSpeechIntervalMin (默认 15 分钟) —— 跟以前一模一样, 只是换了地方。
+//     频率也还是 petSpeechIntervalMin (默认 10 分钟) —— 跟以前一模一样, 只是换了地方。
 //   · 省掉两处:
 //       - 小屋没开 / 用户没在看 → 这一轮直接不调 API (以前照样调, 说完落在聊天框里)
 //       - 猫自己关了「允许说话」 → 不调
@@ -69,8 +69,8 @@
 (function () {
   'use strict';
 
-  // 跟 pet-speech.js 的默认值一致 (那边是 15 分钟)。
-  var DEFAULT_INTERVAL_MIN = 15;
+  // 跟 pet-speech.js 的默认值一致 (那边是 10 分钟)。
+  var DEFAULT_INTERVAL_MIN = 10;
 
   var intervalId = null;
   var activationTimer = null;
@@ -823,9 +823,10 @@
 
     // PWA 激活 → 跑一次 (跟小屋自主生活一个规矩)
     //   ⚠️ 2026-12-13: 【不带 force】——
-    //     force 会跳过「距上次说话至少 15 分钟」→ 每次打开 App 都发一条巡视播报,
+    //     force 会跳过「距上次说话至少 10 分钟」→ 每次打开 App 都发一条巡视播报,
     //     那就变成用户骂的「异常频繁」了 (那条骂的是男娃, 宠物也一样)。
-    //     用户要的规格是「宠物是自己15分钟一次」→ 打开 App 时到点了才跑, 没到点就等。
+    //     用户要的规格是「宠物是自己10分钟一次」(2026-12-14 从 15 改成 10)
+    //     → 打开 App 时到点了才跑, 没到点就等。
     //   ⚠️ 用户没在看小屋时这一轮会跳过 (不调 API) —— 跟以前不一样,
     //     因为心里话现在只在屋里用气泡显示。
     if (activationTimer) clearTimeout(activationTimer);
