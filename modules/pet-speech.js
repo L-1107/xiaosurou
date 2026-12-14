@@ -974,13 +974,22 @@
     try {
       if (!window.PetNest || typeof window.PetNest.listPets !== 'function') return null;
       const rows = await window.PetNest.listPets();
-      let able = (rows || []).filter(r => speechEnabled(r) && !isEggPet(r));
-      // 2026-12-12: 只让指定的那只说 (小屋里的渺渺) —— 别让别的宠物替它说话。
-      //   petId 优先; 没有就按名字对。都对不上就不说 (宁可不说话, 也不说成别人的)。
-      if (o.petId) {
-        able = able.filter(r => String(r.id) === String(o.petId));
-      } else if (o.petName) {
-        able = able.filter(r => String(r.name || '') === String(o.petName));
+      let able;
+      // 2026-12-14: 小屋那边把「屋里那只猫」的身份直接传进来 (petRow) ——
+      //   宠物屋里没领养过宠物时, 它会合成一行兜底身份 (room-pet-proactive.js 的
+      //   fallbackPetRow), 不能被 listPets() 挡掉 —— 以前整轮就在
+      //   「宠物屋里没有可用的宠物, 跳过」里结束, 一条播报都没有。
+      if (o.petRow) {
+        able = (speechEnabled(o.petRow) && !isEggPet(o.petRow)) ? [o.petRow] : [];
+      } else {
+        able = (rows || []).filter(r => speechEnabled(r) && !isEggPet(r));
+        // 2026-12-12: 只让指定的那只说 (小屋里的渺渺) —— 别让别的宠物替它说话。
+        //   petId 优先; 没有就按名字对。都对不上就不说 (宁可不说话, 也不说成别人的)。
+        if (o.petId) {
+          able = able.filter(r => String(r.id) === String(o.petId));
+        } else if (o.petName) {
+          able = able.filter(r => String(r.name || '') === String(o.petName));
+        }
       }
       if (!able.length) return null;
 

@@ -166,11 +166,30 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 5.04 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.04</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">猫的巡视，终于会自己冒泡了</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>我都聊了几十分钟了，没看见一条宠物巡视和说话播报，宠物巡视不应该受主聊天影响哦，因为主聊天也没跟宠物聊，它应该时不时出来冒个泡</strong>」。</li>
+          <li><strong>先说结论：主聊天没有挡它</strong> —— 我专门测了「AI 正在回话」的状态，<strong>猫照样溜达、照样冒泡，一条没少</strong>。它跟男娃那个「停聊五分钟才动」是两套规矩。</li>
+          <li><strong>卡住的地方在这儿</strong> —— 以前每一轮巡视都要求「宠物屋里得有可用的宠物」才肯跑；<strong>宠物屋里没有能用的宠物时</strong>，它就在「宠物屋里没有可用的宠物，跳过」里结束 —— <strong>播报一条都没有，而且只有一行含糊的控制台日志</strong>。你那边多半是没在宠物屋领养过宠物（没领养的也照样该看见它冒泡 —— 下面这条就是修这个）。</li>
+          <li><strong>屋里的渺渺本来就是角色</strong> —— 它是角色包里的一个角色，<strong>不依赖宠物屋</strong>。所以现在：宠物屋里没有能用的宠物时，<strong>它自己顶上</strong>，照样溜达、照样冒泡 —— <strong>领养过宠物的人也不受影响</strong>（还是用你领养的那只）。</li>
+          <li><strong>挪不动也照样说一句</strong> —— 以前它要是这会儿挪不了窝，那一轮就<strong>一个字都不写</strong>，看着就像「从没冒过泡」。现在挪不动也会冒一句（比如「在屋里待着，这会儿没挪窝」）。</li>
+          <li><strong>间隔改成 10 分钟</strong> —— 你说的，15 分钟太久了。</li>
+        </ul>
+      </div>
+    </div>
+
     <!-- 5.03 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v5.03</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-14</span>
       </div>
       <div class="section">
         <div class="section-title new">猫巡视的间隔，15 分钟改成 10 分钟</div>

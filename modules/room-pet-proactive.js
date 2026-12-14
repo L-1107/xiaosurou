@@ -169,10 +169,54 @@
   }
 
   /**
+   * 这行还是不是「真的还是颗蛋」(蛋类 + 第 0 阶段) —— 蛋不会说话。
+   * 权威判据在 pet-speech.js (rules.isEggPet), 这里借它一下。
+   */
+  function isEggRow(r) {
+    if (!r) return true;
+    try {
+      if (window.PetSpeech && window.PetSpeech.rules && typeof window.PetSpeech.rules.isEggPet === 'function') {
+        return !!window.PetSpeech.rules.isEggPet(r);
+      }
+    } catch (e) { /* ignore */ }
+    return Number(r.stage || 0) <= 0 && (r.kind === 'egg' || r.kind === 'parrot');
+  }
+
+  /**
+   * 屋里那只猫的「兜底身份」。
+   *
+   * 🔴 2026-12-14 用户原话:「我都聊了几十分钟了, 没看见一条宠物巡视和说话播报」
+   *   真因之一: 宠物屋里【一只宠物都没有】(用户从没领养过) → 每一轮巡视都在
+   *   「宠物屋里没有可用的宠物, 跳过」里结束 → 一条播报都没有, 而且只有一行含糊日志。
+   *   ⚠️ 屋里的渺渺本来就是【角色包里的一个角色】(character-pack.json roles.pet),
+   *     不依赖宠物屋 —— 所以没有宠物屋记录也该能自己溜达 + 冒个泡。
+   *   → 这里合成一行最小身份顶上 (只在本机没有可用宠物时用, 不影响领养过的人)。
+   */
+  function fallbackPetRow(names) {
+    var name = (names && names[0]) || '宠物';
+    return {
+      id: 'room-pet',
+      name: name,
+      kind: 'cat',
+      stage: 2,
+      satiety: 70,
+      canSpeak: true,
+      canChatInsert: true,
+      isRoomFallback: true,      // 标记: 这不是宠物屋里的真记录
+      traits: { attachment: 80, energy: 40, curiosity: 60, sociability: 70, calm: 50, sensitivity: 55 },
+      appearance: { beastSpecies: '猫' },
+    };
+  }
+
+  /**
    * 找到「屋里的那只猫」在宠物屋里的那行记录。
    *
    * 优先按名字对 (屋里的角色包写的是「渺渺」); 对不上 (用户改过名字) 就用桌宠那只;
    * 都没有就取第一只。
+   *
+   * ⚠️ 2026-12-14: 还是颗蛋的不算 (蛋不会说话) —— 宠物屋里一只都没有时,
+   *   合成一行兜底身份 (fallbackPetRow) 顶上: 屋里的渺渺本来就是角色包里的一个角色,
+   *   不该因为宠物屋里没领养过就整轮跳过 (用户原话:「没看见一条宠物巡视和说话播报」)。
    */
   function resolvePetRow() {
     return new Promise(function (resolve) {
@@ -189,17 +233,23 @@
           var byName = null;
           for (var i = 0; i < rows.length; i++) {
             var rowName = String((rows[i] && rows[i].name) || '');
-            if (rowName && names.indexOf(rowName) >= 0) { byName = rows[i]; break; }
+            if (rowName && names.indexOf(rowName) >= 0 && !isEggRow(rows[i])) { byName = rows[i]; break; }
           }
           if (byName) { resolve(byName); return; }
           try {
             if (typeof window.PetNest.isDesktopPet === 'function') {
               for (var j = 0; j < rows.length; j++) {
-                if (window.PetNest.isDesktopPet(rows[j].id)) { resolve(rows[j]); return; }
+                if (window.PetNest.isDesktopPet(rows[j].id) && !isEggRow(rows[j])) { resolve(rows[j]); return; }
               }
             }
           } catch (e) { /* ignore */ }
-          resolve(rows[0] || null);
+          // 2026-12-14: 只认「能说话」的那只 (还是颗蛋的不算)。
+          //   屋里那只猫本来就是角色, 不该因为宠物屋里没领养过就整轮跳过。
+          var usable = rows.filter(function (r) { return !isEggRow(r); });
+          if (usable.length) { resolve(usable[0]); return; }
+          console.log('[花园小屋·猫] 宠物屋里没有能用的宠物 → 这一轮用屋里那只('
+            + (names[0] || '宠物') + ')顶上');
+          resolve(fallbackPetRow(names));
         }).catch(function () { resolve(null); });
       } catch (e) { resolve(null); }
     });
@@ -711,7 +761,8 @@
       var name = await petName();
       var row = await resolvePetRow();
       if (!row) {
-        console.log('[花园小屋·猫] 宠物屋里没有可用的宠物, 跳过');
+        // 到这儿说明宠物屋模块压根没加载 —— 不是「没有宠物」(那个已经有兜底身份了)
+        console.log('[花园小屋·猫] 宠物屋模块没加载, 这一轮跳过');
         return null;
       }
 
@@ -737,6 +788,9 @@
       var after = await fetchState();
       var text = await window.PetSpeech.patrolTick({
         petId: row.id,
+        // 2026-12-14: 屋里那只猫的身份直接传过去 —— 宠物屋里没领养过宠物时,
+        //   resolvePetRow() 会合成一行兜底身份, 不该被 listPets() 挡掉。
+        petRow: row,
         force: !!o.force,
         event: 'idle',
         silent: true,        // 不冒桌宠气泡 (屋里用宠物名气泡显示)
@@ -747,6 +801,12 @@
       //   ⚠️ 播报【先写】, 再看它有没有说出话 ——
       //     它动了就是动了, 模型这轮没出声 (或者正在说话, 让出去了) 不该把播报也吞掉。
       var notice = describeMove(moved, houseMap);
+      // 🔴 2026-12-14 用户原话:「没看见一条宠物巡视和说话播报」
+      //   → 以前挪不动 (moved.ok=false) 时 notice 是空字符串 → 这一轮【一条都不写】→
+      //     用户那边看着就是「宠物从没冒过泡」。现在挪不动也要说一句。
+      if (!notice) {
+        notice = (name || '它') + '在屋里待着，这会儿没挪窝。';
+      }
       var chat = null;
       try {
         if (window.PetSpeech && typeof window.PetSpeech.currentChat === 'function') {

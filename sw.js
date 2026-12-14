@@ -3626,7 +3626,20 @@
 //     (「距上次说话至少 N 分钟」那道门)
 //   ⚠️ CACHE_VERSION 必须 bump: 两个文件都在预缓存清单里。
 //   ?v= bump: room-pet-proactive.js 0.2.2→0.2.3、pet-speech.js 0.1.1→0.1.2。
-const CACHE_VERSION = 'v0.2.225.0';
+// 2026-12-14 v0.2.226.0 —— 宠物巡视「一条播报都没有」大修
+//   用户原话:「我都聊了几十分钟了, 没看见一条宠物巡视和说话播报,
+//     宠物巡视不应该受主聊天影响哦, 因为主聊天也没跟宠物聊, 它应该时不时出来冒个泡」
+//   探针实测 (diag_patrol_boot / diag_patrol_realistic / diag_patrol_hidden_room):
+//     ① 定时器一直活着 (猫 10 分钟 / 男娃 5 分钟);
+//     ② 主聊天正在生成【不影响】宠物巡视 (实测: 一模一样跑通);
+//     ③ 小屋从没打开过也能懒加载跑通 (7 秒就绪, 播报照落);
+//     ④ 但每轮都要求「宠物屋里有可用的宠物」→ 用户没领养过 → 整轮跳过, 一条都没有。
+//   · room-pet-proactive.js: 没有可用宠物时合成兜底身份 (fallbackPetRow) 顶上;
+//     挪不动时也写一条播报 (别让这一轮空掉)。
+//   · pet-speech.js: patrolTick 接受外部传进来的身份 (o.petRow)。
+//   ⚠️ CACHE_VERSION 必须 bump: 两个文件都在预缓存清单里。
+//   ?v= bump: room-pet-proactive.js 0.2.3→0.2.4、pet-speech.js 0.1.2→0.1.3。
+const CACHE_VERSION = 'v0.2.226.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
