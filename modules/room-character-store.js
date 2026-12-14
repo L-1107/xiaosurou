@@ -55,6 +55,20 @@
   // 2026-12-12: 用户上传原图的长边上限 —— 超了才拒收, 并把实际尺寸告诉他。
   var MAX_UPLOAD_EDGE = 2048;
 
+  // ---- 锚点对齐 (2026-12-14) ----
+  //   foot   : 内容【底边】贴锚点 y (脚底踩在地上)
+  //   hip    : 内容【顶端 + HIP_RATIO×内容高】贴锚点 y (髋关节落在锚点上)
+  //   pillow : 内容【顶端】贴锚点 y - PILLOW_HEAD_OFFSET (脑袋落在枕头上)
+  // 数值是量内置素材的 alpha 包围盒反推的 (脚本 _reports/measure_builtin_bbox.py):
+  //   站立/走路: 内容底边 = 296 (owner idle/walk、pet idle/walk 四张分毫不差)
+  //   坐:       内容顶端 + 0.6×内容高 = 152 (owner 20+132、pet 102+50, 都精确命中)
+  //   躺:       内容顶端 = 62-23 (owner 40、pet 38)
+  var HIP_RATIO = 0.6;
+  var PILLOW_HEAD_OFFSET = 23;
+  // 引擎播走路时会把贴图放大 1.09 倍 (RoomScene.js 的 WALK_DISPLAY_SCALE),
+  // 所以走路帧本来就该画小 1/1.09。实测内置: 站立内容高 240 / 走路 220 = 240/1.09 ✓
+  var WALK_DISPLAY_SCALE = 1.09;
+
   // ---------------------------------------------------------------- IndexedDB
 
   var dbPromise = null;
@@ -92,6 +106,87 @@
         t.onabort = function () { reject(t.error || new Error('本地库写入被中断')); };
       });
     });
+  }
+
+
+  // ==========================================================================
+  // 【原图库】RoomCharacterSourceDB (2026-12-14)
+  //
+  // 为什么单独开一个库:
+  //   用户要能「上传完再自己缩放移动」→ 得留一份原图, 每次调整都从原图重新渲染,
+  //   而不是在一张已经压过一次的图上再压一次 (那样反复调会糊, 放大还会被裁)。
+  //   但小屋那边 (room-sandbox/room/room-character-store.js) 读的是同一个
+  //   RoomCharacterDB 的 frames 表, 用的是 getAll() —— 整条记录一次性拉进内存。
+  //   原图跟着进去就是几十 MB, 手机上容易炸。
+  //   → 原图单独放一个库, 小屋压根不碰它。
+  // ==========================================================================
+  var SRC_DB_NAME = 'RoomCharacterSourceDB';
+  var SRC_DB_VERSION = 1;
+  var SRC_STORE = 'sources';
+
+  var srcDbPromise = null;
+
+  function openSrcDb() {
+    if (srcDbPromise) return srcDbPromise;
+    srcDbPromise = new Promise(function (resolve, reject) {
+      if (!global.indexedDB) { reject(new Error('这个浏览器不支持 IndexedDB')); return; }
+      var req = global.indexedDB.open(SRC_DB_NAME, SRC_DB_VERSION);
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (!db.objectStoreNames.contains(SRC_STORE)) {
+          db.createObjectStore(SRC_STORE, { keyPath: 'path' });
+        }
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error || new Error('打不开原图库')); };
+    });
+    return srcDbPromise;
+  }
+
+  function srcTx(mode, fn) {
+    return openSrcDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var t = db.transaction(SRC_STORE, mode);
+        var os = t.objectStore(SRC_STORE);
+        var out;
+        try { out = fn(os); } catch (e) { reject(e); return; }
+        t.oncomplete = function () { resolve(out && out.result !== undefined ? out.result : out); };
+        t.onerror = function () { reject(t.error || new Error('原图库写入失败')); };
+        t.onabort = function () { reject(t.error || new Error('原图库写入被中断')); };
+      });
+    });
+  }
+
+  function saveSource(path, blob, extra) {
+    var rec = { path: path, blob: blob, updatedAt: Date.now() };
+    if (extra) {
+      for (var k in extra) {
+        if (Object.prototype.hasOwnProperty.call(extra, k)) rec[k] = extra[k];
+      }
+    }
+    return srcTx('readwrite', function (os) { os.put(rec); })
+      .then(function () { return rec; });
+  }
+
+  function getSource(path) {
+    return srcTx('readonly', function (os) { return os.get(path); })
+      .then(function (rec) { return rec || null; })
+      .catch(function () { return null; });
+  }
+
+  function deleteSource(path) {
+    return srcTx('readwrite', function (os) { os.delete(path); })
+      .then(function () { return true; })
+      .catch(function () { return false; });
+  }
+
+  function deleteSources(paths) {
+    var list = Array.prototype.slice.call(paths || []);
+    if (!list.length) return Promise.resolve(0);
+    return srcTx('readwrite', function (os) {
+      list.forEach(function (p) { os.delete(p); });
+      return list.length;
+    }).catch(function () { return 0; });
   }
 
   // ---------------------------------------------------------------- 图片处理
@@ -324,6 +419,316 @@
     return { width: w, height: h };
   }
 
+
+  // ==========================================================================
+  // 【内容测量 + 锚点对齐渲染】(2026-12-14)
+  // ==========================================================================
+
+  /**
+   * 量一张图里【不透明内容】的包围盒 (源像素)。
+   *
+   * 为什么要有它:
+   *   自动归一化要按【内容】算, 不是按整张图 —— 用户传的图四周常有一圈透明留白,
+   *   按整张图缩会把角色缩得比该有的还小; 按整张图贴边, 脚底还会离锚点差一截 (人悬空)。
+   *
+   * 全透明 / 读不到像素 → 退化成整张图 (宁可少优化, 不能画错)。
+   */
+  async function measureContent(file) {
+    var img = await loadImage(file);
+    var sw = img.naturalWidth || img.width;
+    var sh = img.naturalHeight || img.height;
+    var full = {
+      left: 0, top: 0, right: sw - 1, bottom: sh - 1,
+      w: sw, h: sh, sw: sw, sh: sh, hasAlpha: false,
+    };
+    if (!sw || !sh) return full;
+
+    // ---- 第一遍: 小探针粗定位 ----
+    //   原图可能 2048px, 扫全图会卡 (手机上一次 getImageData 就是几十 MB)。
+    var k = Math.min(1, 128 / Math.max(sw, sh));
+    var pw = Math.max(1, Math.round(sw * k));
+    var ph = Math.max(1, Math.round(sh * k));
+    var c = document.createElement('canvas');
+    c.width = pw;
+    c.height = ph;
+    var ctx = c.getContext('2d');
+    if (!ctx) return full;
+    ctx.clearRect(0, 0, pw, ph);
+    ctx.drawImage(img, 0, 0, pw, ph);
+    var data;
+    try { data = ctx.getImageData(0, 0, pw, ph).data; } catch (e) { return full; }
+    var minX = pw, minY = ph, maxX = -1, maxY = -1, transparent = 0;
+    for (var i = 0, p = 0; i < data.length; i += 4, p++) {
+      var alpha = data[i + 3];
+      if (alpha > 8) {
+        var x = p % pw;
+        var y = (p - x) / pw;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      // 「有没有透明通道」按老口径 (alpha < 250 就算), 包围盒按 alpha > 8 —— 两个阈值各管各的
+      if (alpha < 250) transparent++;
+    }
+    if (maxX < 0) return full;   // 全透明 → 当整张图
+
+    // 粗定位换算回源像素, 往外多留几像素 (探针本身的误差)
+    var pad = Math.ceil(Math.max(sw / pw, sh / ph)) + 2;
+    var rx0 = Math.max(0, Math.floor(minX * sw / pw) - pad);
+    var ry0 = Math.max(0, Math.floor(minY * sh / ph) - pad);
+    var rx1 = Math.min(sw, Math.ceil((maxX + 1) * sw / pw) + pad);
+    var ry1 = Math.min(sh, Math.ceil((maxY + 1) * sh / ph) + pad);
+
+    // ---- 第二遍: 这一块按 1:1 画出来, 精确扫 ----
+    var rw = rx1 - rx0;
+    var rh = ry1 - ry0;
+    if (rw <= 0 || rh <= 0) return full;
+    // 太大了就缩一档 (2000px 的照片没必要按原尺寸开一张 RGBA 画布)
+    var shrink = Math.min(1, 1400 / Math.max(rw, rh));
+    var dw = Math.max(1, Math.round(rw * shrink));
+    var dh = Math.max(1, Math.round(rh * shrink));
+    var c2 = document.createElement('canvas');
+    c2.width = dw;
+    c2.height = dh;
+    var ctx2 = c2.getContext('2d');
+    if (!ctx2) return full;
+    ctx2.clearRect(0, 0, dw, dh);
+    ctx2.drawImage(img, rx0, ry0, rw, rh, 0, 0, dw, dh);
+    var d2;
+    try { d2 = ctx2.getImageData(0, 0, dw, dh).data; } catch (e) { return full; }
+    var bMinX = dw, bMinY = dh, bMaxX = -1, bMaxY = -1;
+    for (var j = 0, q = 0; j < d2.length; j += 4, q++) {
+      if (d2[j + 3] > 8) {
+        var qx = q % dw;
+        var qy = (q - qx) / dw;
+        if (qx < bMinX) bMinX = qx;
+        if (qx > bMaxX) bMaxX = qx;
+        if (qy < bMinY) bMinY = qy;
+        if (qy > bMaxY) bMaxY = qy;
+      }
+    }
+    if (bMaxX < 0) return full;
+    // 第二遍的坐标 → 源像素
+    var back = 1 / shrink;
+    var left = Math.max(0, Math.round(rx0 + bMinX * back));
+    var top = Math.max(0, Math.round(ry0 + bMinY * back));
+    var right = Math.min(sw - 1, Math.round(rx0 + (bMaxX + 1) * back) - 1);
+    var bottom = Math.min(sh - 1, Math.round(ry0 + (bMaxY + 1) * back) - 1);
+    if (right < left) right = left;
+    if (bottom < top) bottom = top;
+    return {
+      left: left, top: top, right: right, bottom: bottom,
+      w: right - left + 1, h: bottom - top + 1,
+      sw: sw, sh: sh,
+      hasAlpha: transparent > 0,
+    };
+  }
+
+  /**
+   * 这张内容按【锚点】应该怎么摆。
+   *
+   * @param {object} content measureContent() 的结果
+   * @param {object} opts
+   *   target [w,h]      目标画布
+   *   anchor {x,y,mode} 锚点 (mode: foot/hip/pillow)
+   *   box {width,height,bottom} 身体框 (宠物这种「画在画布里的小图」)
+   *   align             没有锚点时按整张图贴哪边 (free / 双人图走这条)
+   *   scale             用户缩放倍数
+   *   dx, dy            用户位移 (画布像素)
+   *   groupHeight       组内统一后的【内容高】(画布像素) —— 给了就按它缩
+   */
+
+  /**
+   * 内容在画布里最多能占多大 (不出画布)。
+   *
+   * 【为什么不是整个画布】引擎是按锚点算站位的:
+   *   脚底锚点 296 → 内容底边踩在 296, 顶上只能到 0 → 最高 296 (不是 304!)
+   *   臀锚点 152   → 内容顶端 + 0.6×内容高 = 152 → 最高 152/0.6 = 253.3
+   *   枕锚点 39    → 内容顶端在 39 → 最高 336-39 = 297
+   * 超过这个高度, 头就会被画布切掉 —— 那比角色小一点难看多了。
+   */
+  function anchorLimits(content, opts) {
+    opts = opts || {};
+    var target = opts.target || null;
+    var box = (opts.box && opts.box.width > 0 && opts.box.height > 0) ? opts.box : null;
+    var anchor = opts.anchor || null;
+    var mode = anchor && anchor.mode ? anchor.mode : null;
+    if (box) return { maxW: box.width, maxH: box.height, mode: null, whole: false };
+    if (!target) return { maxW: Infinity, maxH: Infinity, mode: mode, whole: !mode };
+    if (!mode) return { maxW: target[0], maxH: target[1], mode: null, whole: true };
+    var maxW = 2 * Math.min(anchor.x, target[0] - anchor.x);
+    var maxH;
+    if (mode === 'hip') {
+      maxH = Math.min(anchor.y / HIP_RATIO, (target[1] - anchor.y) / (1 - HIP_RATIO));
+    } else if (mode === 'pillow') {
+      maxH = target[1] - (anchor.y - PILLOW_HEAD_OFFSET);
+    } else {
+      maxH = anchor.y;   // foot
+    }
+    return { maxW: maxW, maxH: maxH, mode: mode, whole: false };
+  }
+
+  /**
+   * 内容在【锚点空间】里能缩到的最大系数 (再大就出画布了)。
+   */
+  function contentLimit(content, opts) {
+    var lim = anchorLimits(content, opts);
+    if (!isFinite(lim.maxW) || !isFinite(lim.maxH)) return Infinity;
+    if (!content || !content.w || !content.h) return Infinity;
+    return Math.min(lim.maxW / content.w, lim.maxH / content.h);
+  }
+
+  /**
+   * 这张内容按【锚点】应该怎么摆。
+   *
+   * @param {object} content measureContent() 的结果
+   * @param {object} opts
+   *   target [w,h]      目标画布
+   *   anchor {x,y,mode} 锚点 (mode: foot/hip/pillow)
+   *   box {width,height,bottom} 身体框 (宠物这种「画在画布里的小图」)
+   *   align             没有锚点时按整张图贴哪边 (free / 双人图走这条)
+   *   scale             用户缩放倍数
+   *   dx, dy            用户位移 (画布像素)
+   *   groupHeight       组内统一后的【内容高】(画布像素) —— 给了就按它缩
+   */
+  function planDraw(content, opts) {
+    opts = opts || {};
+    var target = opts.target || null;
+    var box = (opts.box && opts.box.width > 0 && opts.box.height > 0) ? opts.box : null;
+    var anchor = opts.anchor || null;
+    var mode = anchor && anchor.mode ? anchor.mode : null;
+    var lim = anchorLimits(content, opts);
+    // 没有锚点也没有身体框 → 自由画布 / 双人图: 按【整张图】贴边 (老行为, 一行不改)
+    var whole = lim.whole;
+
+    var srcX = whole ? 0 : content.left;
+    var srcY = whole ? 0 : content.top;
+    var srcW = whole ? content.sw : content.w;
+    var srcH = whole ? content.sh : content.h;
+
+    // ---- 缩放系数 ----
+    //   f_image: 整张图等比映射到画布 (老行为; 原生尺寸的图 → 1, 构图原样保留)
+    //   f_limit: 内容在锚点空间里最多能占多大 (再大就出画布)
+    //   基础缩放 = 两者取小
+    var fImage = target ? Math.min(target[0] / srcW, target[1] / srcH) : 1;
+    var fLimit = whole ? fImage : contentLimit(content, opts);
+    var f;
+    if (opts.groupHeight > 0 && !whole) {
+      // 组内统一: 全组同一个内容高 → 角色在动画里不会忽大忽小
+      f = opts.groupHeight / content.h;
+    } else {
+      f = Math.min(fImage, fLimit);
+    }
+    f *= (Number(opts.scale) || 1);
+    if (!whole) f = Math.min(f, fLimit);   // 用户拉到多大都不能出画布
+    if (!(f > 0) || !isFinite(f)) f = 1;
+
+    var dw = srcW * f;
+    var dh = srcH * f;
+
+    // ---- 落点 ----
+    var dx, dy;
+    if (whole) {
+      // 老行为: 整张图贴边 (free / 双人图)
+      if (target) {
+        dy = alignOffset(opts.align || 'center', target[1], dh);
+        dx = (target[0] - dw) / 2;
+      } else {
+        dy = 0;
+        dx = 0;
+      }
+    } else {
+      // 按【内容】对齐到锚点 (2026-12-14)
+      if (mode === 'hip') {
+        dy = anchor.y - HIP_RATIO * dh;            // 髋关节落在锚点上
+      } else if (mode === 'pillow') {
+        dy = anchor.y - PILLOW_HEAD_OFFSET;        // 头顶落在枕头上
+      } else {
+        dy = anchor.y - dh;                       // foot: 脚底踩在锚点上
+      }
+      dx = (target ? target[0] / 2 : dw / 2) - dw / 2;
+      // 画在画布里的小图 (宠物): 底边落在身体框的底边
+      if (box && Number.isFinite(box.bottom)) dy = box.bottom - dh;
+    }
+
+    // ---- 用户自己的位移 ----
+    dx += Number(opts.dx) || 0;
+    dy += Number(opts.dy) || 0;
+
+    return {
+      sx: srcX, sy: srcY, sw: srcW, sh: srcH,
+      dx: dx, dy: dy, dw: dw, dh: dh,
+      scale: f,
+    };
+  }
+
+  /**
+   * 这张内容在【没有组内统一】时会缩到多大 (用来算组内统一的目标高度)。
+   */
+  function fitScale(content, opts) {
+    opts = opts || {};
+    var target = opts.target || null;
+    var lim = anchorLimits(content, opts);
+    if (lim.whole) {
+      var srcW = content.sw, srcH = content.sh;
+      return target ? Math.min(target[0] / srcW, target[1] / srcH) : 1;
+    }
+    var fImage = target ? Math.min(target[0] / content.sw, target[1] / content.sh) : 1;
+    return Math.min(fImage, contentLimit(content, opts));
+  }
+
+  /**
+   * 把原图【渲染】进目标画布 (烘焙) —— 引擎那边不用改一行。
+   *
+   * @param {File|Blob} source 原图
+   * @param {object} opts  见 planDraw()
+   * @returns {Promise<{blob,width,height,srcW,srcH,format,hasAlpha,plan,content}>}
+   */
+  async function renderFrame(source, opts) {
+    opts = opts || {};
+    var img = await loadImage(source);
+    var content = (opts.content && opts.content.w > 0 && opts.content.h > 0)
+      ? opts.content
+      : await measureContent(source);
+    var plan = planDraw(content, opts);
+    var target = opts.target && opts.target[0] > 0 && opts.target[1] > 0
+      ? opts.target
+      : [content.sw, content.sh];
+    var canvas = document.createElement('canvas');
+    canvas.width = target[0];
+    canvas.height = target[1];
+    var ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('这个浏览器画不了画布');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);   // 透明底
+    ctx.drawImage(img, plan.sx, plan.sy, plan.sw, plan.sh, plan.dx, plan.dy, plan.dw, plan.dh);
+
+    var out = null;
+    var format = 'image/webp';
+    if (opts.format !== 'png') {
+      try { out = await canvasToBlob(canvas, 'image/webp', WEBP_QUALITY); } catch (e) { out = null; }
+      if (out && out.type.indexOf('webp') === -1) out = null;
+    }
+    if (!out) {
+      out = await canvasToBlob(canvas, 'image/png');
+      format = 'image/png';
+    }
+    return {
+      blob: out,
+      width: canvas.width,
+      height: canvas.height,
+      srcW: content.sw,
+      srcH: content.sh,
+      format: format,
+      savedKB: Math.max(0, Math.round((Number(source.size || 0) - out.size) / 1024)),
+      hasAlpha: content.hasAlpha !== false,
+      plan: plan,
+      content: content,
+    };
+  }
+
   // ---------------------------------------------------------------- 读写
 
   function saveFrame(path, blob, extra) {
@@ -415,5 +820,22 @@
     getFrame: getFrame,
     getIdentity: getIdentity,
     setIdentity: setIdentity,
+    // ---- 2026-12-14: 上传后可自己缩放移动 ----
+    SRC_DB_NAME: SRC_DB_NAME,
+    SRC_DB_VERSION: SRC_DB_VERSION,
+    SRC_STORE: SRC_STORE,
+    saveSource: saveSource,
+    getSource: getSource,
+    deleteSource: deleteSource,
+    deleteSources: deleteSources,
+    measureContent: measureContent,
+    planDraw: planDraw,
+    fitScale: fitScale,
+    contentLimit: contentLimit,
+    anchorLimits: anchorLimits,
+    renderFrame: renderFrame,
+    HIP_RATIO: HIP_RATIO,
+    PILLOW_HEAD_OFFSET: PILLOW_HEAD_OFFSET,
+    WALK_DISPLAY_SCALE: WALK_DISPLAY_SCALE,
   };
 })(window);

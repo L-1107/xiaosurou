@@ -71,6 +71,19 @@
   // 这些动作在角色包里是【别名】(指向 sit 那张图), 清单里跳过
   var ALIAS_ACTIONS = { read: true, work: true };
 
+  // ---- 锚点模式 (2026-12-14) ----
+  //   foot   : 内容【底边】贴锚点 y (脚底踩在地上)
+  //   hip    : 内容【顶端 + HIP_RATIO×内容高】贴锚点 y (髋关节落在锚点上)
+  //   pillow : 内容【顶端】贴锚点 y - PILLOW_HEAD_OFFSET (脑袋落在枕头上)
+  // 数值都是量内置素材反推的, 注释在文件头。
+  var ANCHOR_MODES = {
+    footAnchor: 'foot',
+    hipAnchor: 'hip',
+    pillowAnchor: 'pillow',
+  };
+  var HIP_RATIO = 0.6;          // 坐姿: 髋关节在人物高度里的位置
+  var PILLOW_HEAD_OFFSET = 23;  // 躺姿: 头顶比枕锚点高多少
+
   // ---- 双人效果图 (2026-12-11) ----
   // 两个人同时用一件家具时换的那张图, 数据在 action-pack.json 的 duoActions 里,
   // 不在角色包里 —— 所以以前这份清单里根本没有它们。
@@ -123,6 +136,9 @@
         label: name,
         usedBy: [name],
         sprite: item.sprite || null,
+        // 2026-12-14: 双人图每一张自己一组 (画布 = 屋里内置那张的像素, 自由画布)
+        groupKey: 'duo:' + phys,
+        anchor: null,
       };
       byPath[phys] = slot;
       order.push(slot);
@@ -185,7 +201,25 @@
     return 'center';
   }
 
-  function slotOf(roleId, group, dir, frameIndex, path, target, label, align, box) {
+
+  /**
+   * 这张画布的锚点 (角色包 canvases.<name>.anchor → anchors.<name>)。
+   * 拿不到就返回 null —— 自由画布 (free) 和双人图走的是【按整张图贴边】的老路。
+   */
+  function canvasAnchor(canvases, anchors, name) {
+    if (!name || name === 'free') return null;
+    var c = canvases && canvases[name];
+    if (!c || !Array.isArray(c.size)) return null;
+    var a = anchors && anchors[c.anchor];
+    if (!a) return null;
+    return {
+      x: Number(a.x) || 0,
+      y: Number(a.y) || 0,
+      mode: ANCHOR_MODES[c.anchor] || 'foot',
+    };
+  }
+
+  function slotOf(roleId, group, dir, frameIndex, path, target, label, align, box, groupKey, anchor) {
     return {
       role: roleId,
       group: group,
@@ -195,6 +229,14 @@
       target: target,               // [w,h] 或 null (free = 按屋里内置那张的像素)
       align: align || 'center',     // 内容在画布里贴哪边 (脚底/枕锚点要贴边)
       box: box || null,             // 画布里的身体框 (宠物用: 缩进框而不是整张画布)
+      // 2026-12-14: 这一格属于哪一组 —— 「组内统一缩放」按组算。
+      //   move = 站立 + 走路 (走路帧是画布里画小 1/1.09 的, 必须跟站立一起归一化,
+      //         否则角色一走起来就忽大忽小)
+      //   action:<名字> = 单张动作, 自己一组
+      //   duo:<路径> = 双人图, 自己一组
+      groupKey: groupKey || (group + ':' + (dir || frameIndex || '')),
+      // 2026-12-14: 这张画布的锚点 —— 内容按它对齐 (foot/hip/pillow)
+      anchor: anchor || null,
       label: label,
     };
   }
@@ -230,6 +272,8 @@
           '站立 · ' + (DIR_LABELS[dir] || dir),
           canvasAlign(canvases, anchors, 'locomotion'),
           contentBoxOf(role, 'locomotion', false),
+          'move',
+          canvasAnchor(canvases, anchors, 'locomotion'),
         ));
       });
 
@@ -251,6 +295,8 @@
             '走路 · ' + (DIR_LABELS[dir] || dir) + ' 第' + (index + 1) + '帧',
             canvasAlign(canvases, anchors, 'locomotion'),
             contentBoxOf(role, 'locomotion', true),
+            'move',
+            canvasAnchor(canvases, anchors, 'locomotion'),
           ));
         });
       });
@@ -267,6 +313,8 @@
           ACTION_LABELS[action] || action,
           canvasName === 'free' ? 'bottom' : canvasAlign(canvases, anchors, canvasName),
           contentBoxOf(role, canvasName, false),
+          'action:' + action,
+          canvasAnchor(canvases, anchors, canvasName),
         ));
       });
 
@@ -316,7 +364,11 @@
     buildSlots: buildSlots,
     buildDuoSlots: buildDuoSlots,
     canvasAlign: canvasAlign,
+    canvasAnchor: canvasAnchor,
     contentBoxOf: contentBoxOf,
+    ANCHOR_MODES: ANCHOR_MODES,
+    HIP_RATIO: HIP_RATIO,
+    PILLOW_HEAD_OFFSET: PILLOW_HEAD_OFFSET,
     WALK_DISPLAY_SCALE: WALK_DISPLAY_SCALE,
     loadPack: loadPack,
     loadActionPack: loadActionPack,

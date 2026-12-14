@@ -34,6 +34,7 @@
     pendingPath: '',      // 单张上传: 当前要填的格子
     thumbs: [],           // 缩略图 objectURL, 换页时统一 revoke
     identity: { ownerName: '', companionName: '', petName: '' },  // IndexedDB 里存着的三个名字
+    editor: null,          // 「调整」浮层的状态 (2026-12-14)
   };
 
   // ---------------------------------------------------------------- 宿主取名
@@ -153,9 +154,12 @@
     grid.innerHTML = '';
 
     role.slots.forEach(function (slot) {
-      var cell = document.createElement('button');
+      // 2026-12-14: 原来是个 <button>, 现在里面要塞一个「调整」按钮 ——
+      //   按钮套按钮是无效 HTML, 事件也会打架。改成 div + role=button。
+      var cell = document.createElement('div');
       cell.className = 'room-char-cell' + (S.custom.has(slot.path) ? ' custom' : '');
-      cell.setAttribute('type', 'button');
+      cell.setAttribute('role', 'button');
+      cell.tabIndex = 0;
 
       var thumb = document.createElement('div');
       thumb.className = 'room-char-thumb';
@@ -203,10 +207,33 @@
       cell.appendChild(thumb);
       cell.appendChild(name);
       cell.appendChild(meta);
-      cell.addEventListener('click', function () {
+      cell.addEventListener('click', function (e) {
+        // 点的是「调整」按钮就别弹文件选择框
+        if (e.target && e.target.closest && e.target.closest('.room-char-cell-adjust')) return;
         S.pendingPath = slot.path;
         el('room-char-file-input').click();
       });
+      cell.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          cell.click();
+        }
+      });
+      // 「调整」按钮 (2026-12-14): 换完图还能自己再缩放移动。
+      // 九宫格 (泡澡那张 3×3) 不给 —— 它的格子线必须跟屋里那张一模一样,
+      // 一旦缩放, 动画就会错帧。
+      if (S.custom.has(slot.path) && canAdjust(slot)) {
+        var adjBtn = document.createElement('button');
+        adjBtn.className = 'room-char-cell-adjust';
+        adjBtn.type = 'button';
+        adjBtn.textContent = '调整';
+        adjBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          openEditor(slot);
+        });
+        cell.appendChild(adjBtn);
+      }
       grid.appendChild(cell);
     });
   }
@@ -231,7 +258,8 @@
       + '走路是每个方向 3 帧, 共 4 个方向。'
       + '大小随便 —— 会自动缩到屋里规定的大小（屋里显示多大由屋里定）。'
       + '要透明底 PNG / WebP；长边超过 ' + cap + ' 像素才拒收。'
-      + (hasBoxRole ? '这个角色是【画在画布里的小图】, 图会缩进画布里的那一小块, 不用自己留白。' : '');
+      + (hasBoxRole ? '这个角色是【画在画布里的小图】, 图会缩进画布里的那一小块, 不用自己留白。' : '')
+      + '换完不满意? 点格子右下角「调整」能自己再缩放移动, 走路那 12 张会统一成一样大。';
   }
 
   // ---------------------------------------------------------------- AI 自主生活开关 (2026-12-10)
@@ -360,51 +388,195 @@
    *      · 双人图里那张九宫格 (泡澡 3×3) → 按格子切开, 每格缩进屋里那一格
    *   ③ 透明通道保住 (WebP), 实在没透明就提示一句。
    */
-  async function saveSlotFrame(slot, file) {
+  async function saveSlotFrame(slot, file, opts) {
+    opts = opts || {};
     if (!slot) throw new Error('找不到这个格子, 先刷新页面再试');
     var maxEdge = Store.MAX_UPLOAD_EDGE || 2048;
-    var target = slot.target ? slot.target : null;
-    var align = slot.align || 'center';
+    var role = roleOf(S.role);
 
-    if (!target) {
-      // free 姿势 / 双人图: 画布 = 屋里内置那张的尺寸
-      var builtin = await ensureBuiltinSize(slot);
-      if (!builtin) {
-        throw new Error('读不到屋里内置那张的尺寸 (' + slot.label + '), 先刷新页面再试');
-      }
-      target = [builtin.width, builtin.height];
-      align = 'bottom';
+    // ---- 长边上限 (超了才拒, 并把实际尺寸告诉他) ----
+    var size = await Store.readImageSize(file);
+    if (Math.max(size.width, size.height) > maxEdge) {
+      throw new Error('图太大了 (' + size.width + '×' + size.height + '): 长边不能超过 '
+        + maxEdge + ' 像素, 先缩小再传');
     }
 
-    var out;
+    var target = await slotTarget(slot);
+
+    // ---- 九宫格 (泡澡双人图 3×3): 格子线必须跟屋里那张一致, 否则动画会错帧 ----
     if (slot.sprite && slot.sprite.frameWidth) {
-      // 九宫格 (泡澡双人图 3×3): 格子线必须跟屋里那张一致, 否则动画会错帧
       var cols = Math.max(1, Math.round(target[0] / slot.sprite.frameWidth));
       var rows = Math.max(1, Math.round(target[1] / slot.sprite.frameHeight));
-      out = await Store.fitToSheet(file, cols, rows, slot.sprite.frameWidth, slot.sprite.frameHeight, {
+      var sheet = await Store.fitToSheet(file, cols, rows, slot.sprite.frameWidth, slot.sprite.frameHeight, {
         align: 'bottom',
         maxEdge: maxEdge,
         format: 'png',
       });
-    } else {
-      // 双人图 (slot.raw) 走【无损 PNG】: 用户亲手画的双人图不能被有损 WebP 压掉细节。
-      // 单人图保持原来的 WebP (体积小得多, 而且一直是这么存的)。
-      out = await Store.compress(file, target, {
-        align: align,
-        maxEdge: maxEdge,
-        format: slot.raw ? 'png' : 'webp',
-        // 宠物「渺渺」这类「画在画布里的小图」: 缩进身体框, 不是缩进整张画布
-        box: slot.box || null,
+      await Store.saveFrame(slot.path, sheet.blob, {
+        width: sheet.width,
+        height: sheet.height,
+        srcW: sheet.srcW,
+        srcH: sheet.srcH,
       });
+      // ⚠️ 返回值形状跟老代码一致 (blob / srcW / srcH / format / savedKB 都得给)
+      return sheet;
     }
 
-    await Store.saveFrame(slot.path, out.blob, {
-      width: out.width,
-      height: out.height,
-      srcW: out.srcW,
-      srcH: out.srcH,
+    // ---- 普通单图 (2026-12-14 改) ----
+    //   量内容框 → 存原图 → 按【组内统一】渲染 → 存成品
+    var content = await Store.measureContent(file);
+    await Store.saveSource(slot.path, file, { content: content, srcW: content.sw, srcH: content.sh });
+    var adjust = await getAdjust(slot.path);
+    var plan = await groupPlan(role, slot.groupKey);
+    var res = await renderOne(slot, file, content, adjust, groupHeightOf(plan, slot));
+    if (!opts.deferGroup) {
+      // 这一组全按新的统一高度重画一遍 (不然同组其它帧还是老尺寸)
+      S.custom = await Store.listFramePaths();
+      await rerenderGroup(role, slot.groupKey);
+    }
+    return res;
+  }
+
+  /**
+   * 渲染一张并存进本地库。
+   * @returns {Promise<{blob,width,height,srcW,srcH,format,savedKB,hasAlpha}>}
+   *   ⚠️ 返回值形状跟老代码一致 —— 探针和别的地方都直接用 r.blob / r.srcW / r.format,
+   *   少给一个字段就会有人拿到 undefined (2026-12-14 踩过, 三个老探针直接崩)。
+   */
+  async function renderOne(slot, blob, content, adjust, groupHeight) {
+    var target = await slotTarget(slot);
+    var res = await Store.renderFrame(blob, slotRenderOpts(slot, target, {
+      content: content,
+      scale: adjust.scale,
+      dx: adjust.dx,
+      dy: adjust.dy,
+      groupHeight: groupHeight,
+    }));
+    await Store.saveFrame(slot.path, res.blob, {
+      width: res.width,
+      height: res.height,
+      srcW: res.srcW,
+      srcH: res.srcH,
+      adjust: adjust,
+      content: content,
     });
-    return out;
+    // ⚠️ 返回值形状跟老代码一致 (blob / srcW / srcH / format / savedKB 都得给)
+    return res;
+  }
+
+  /** 这张图的目标画布 (free 姿势 / 双人图 = 屋里内置那张的像素尺寸)。 */
+  async function slotTarget(slot) {
+    if (slot.target) return slot.target;
+    var builtin = await ensureBuiltinSize(slot);
+    if (!builtin) {
+      throw new Error('读不到屋里内置那张的尺寸 (' + slot.label + '), 先刷新页面再试');
+    }
+    return [builtin.width, builtin.height];
+  }
+
+  /** 渲染参数。 */
+  function slotRenderOpts(slot, target, extra) {
+    var o = {
+      target: target,
+      align: slot.align || 'center',
+      anchor: slot.anchor || null,
+      box: slot.box || null,
+      scale: 1,
+      dx: 0,
+      dy: 0,
+      format: slot.raw ? 'png' : 'webp',
+    };
+    if (extra) {
+      for (var k in extra) {
+        if (Object.prototype.hasOwnProperty.call(extra, k)) o[k] = extra[k];
+      }
+    }
+    return o;
+  }
+
+  /** 这一格存着的调整 (没存过 = 原样)。 */
+  async function getAdjust(path) {
+    var rec = await Store.getFrame(path);
+    var a = rec && rec.adjust;
+    return {
+      scale: (a && Number(a.scale)) || 1,
+      dx: (a && Number(a.dx)) || 0,
+      dy: (a && Number(a.dy)) || 0,
+    };
+  }
+
+  /** 同一个角色里属于某一组的格子。 */
+  function groupSlots(role, groupKey) {
+    if (!role) return [];
+    return role.slots.filter(function (s) { return s.groupKey === groupKey; });
+  }
+
+  /**
+   * 算这一组的【统一内容高】。
+   *
+   * 站立和走路要差 1/1.09: 引擎播走路时会把贴图放大 1.09 倍,
+   * 走路帧本来就该画小 1/1.09 (实测内置: 站立 240 / 走路 220 = 240/1.09)。
+   * 少了这一条, 用户把站立和走路一起传上去, 角色一走起来就会大 9%。
+   */
+  async function groupPlan(role, groupKey) {
+    var slots = groupSlots(role, groupKey);
+    var idleH = null;
+    var walkH = null;
+    for (var i = 0; i < slots.length; i++) {
+      var s = slots[i];
+      if (s.sprite && s.sprite.frameWidth) continue;   // 九宫格不参与
+      var rec = await Store.getSource(s.path);
+      if (!rec || !rec.content || !rec.content.w) continue;
+      var target = await slotTarget(s);
+      var f = Store.fitScale(rec.content, slotRenderOpts(s, target));
+      var h = rec.content.h * f;
+      if (s.group === 'walk') {
+        if (walkH === null || h < walkH) walkH = h;
+      } else if (idleH === null || h < idleH) {
+        idleH = h;
+      }
+    }
+    var walkTarget = null;
+    if (idleH !== null) {
+      walkTarget = idleH / (Store.WALK_DISPLAY_SCALE || 1.09);
+    } else {
+      walkTarget = walkH;   // 只有走路帧 → 用它自己的
+    }
+    return { idle: idleH, walk: walkTarget };
+  }
+
+  /** 这一格该用组里的哪个高度。 */
+  function groupHeightOf(plan, slot) {
+    if (!plan) return null;
+    return slot.group === 'walk' ? plan.walk : plan.idle;
+  }
+
+  /**
+   * 把一组全按【统一高度】重画。
+   * @param {object} sharedAdjust 不给就各帧用自己存着的调整
+   * @returns {Promise<number>} 重画了几张
+   */
+  async function rerenderGroup(role, groupKey, sharedAdjust) {
+    var slots = groupSlots(role, groupKey);
+    var plan = await groupPlan(role, groupKey);
+    var done = 0;
+    for (var i = 0; i < slots.length; i++) {
+      var s = slots[i];
+      if (s.sprite && s.sprite.frameWidth) continue;
+      var rec = await Store.getSource(s.path);
+      if (!rec || !rec.blob || !rec.content) continue;
+      var adjust = sharedAdjust || await getAdjust(s.path);
+      await renderOne(s, rec.blob, rec.content, adjust, groupHeightOf(plan, s));
+      done++;
+    }
+    return done;
+  }
+
+  /** 能不能手动调整 (九宫格不行, 它的格子线不能动)。 */
+  function canAdjust(slot) {
+    if (!slot) return false;
+    if (slot.sprite && slot.sprite.frameWidth) return false;
+    return true;
   }
 
   // ---------------------------------------------------------------- 动作
@@ -450,10 +622,18 @@
     var count = Math.min(empties.length, files.length);
     if (!count) { toast('这个角色的格子都满了', true); return; }
     try {
+      // deferGroup: 一批传完再统一重画 —— 一张传一次重画一次太慢
       for (var i = 0; i < count; i++) {
-        await saveSlotFrame(empties[i], files[i]);
+        await saveSlotFrame(empties[i], files[i], { deferGroup: true });
       }
       S.custom = await Store.listFramePaths();
+      var keys = [];
+      role.slots.forEach(function (s) {
+        if (keys.indexOf(s.groupKey) < 0) keys.push(s.groupKey);
+      });
+      for (var k = 0; k < keys.length; k++) {
+        await rerenderGroup(role, keys[k]);
+      }
       render();
       toast('已填 ' + count + ' 张'
         + (files.length > count ? '（还有 ' + (files.length - count) + ' 张没地方放）' : ''));
@@ -469,12 +649,409 @@
     var paths = role.slots.map(function (s) { return s.path; });
     try {
       await Store.deleteFrames(paths);
+      // 原图也要删 —— 不然下次上传同名字的格子, 组内统一会拿旧原图算高度
+      try { await Store.deleteSources(paths); } catch (e) { /* 原图库没了也无所谓 */ }
       S.custom = await Store.listFramePaths();
       render();
       toast('「' + role.label + '」已恢复内置素材');
     } catch (error) {
       console.error('[room-char] 恢复失败', error);
       toast(error.message || '恢复失败', true);
+    }
+  }
+
+
+  // ==========================================================================
+  // 【调整浮层】上传完自己再缩放移动 (2026-12-14)
+  //
+  // 交互抄的是「家庭影院」那套 (modules/cinema-room.js): 拖动移动 + 双指捏合缩放。
+  // 这里多了一根缩放条 —— 手机上双指捏合容易误触, 有根条更稳。
+  //
+  // 变换最后是【烘焙】进那张画布的 (见文件头), 引擎那边一行都不用改。
+  // ==========================================================================
+
+  function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
+
+
+  /**
+   * 这一组【真的能放大到几倍】(画布和身体框是硬限制, 超出就出画布了)。
+   *
+   * 取组里最紧的那张当上限 —— 因为「这一组一起调」会把同一个倍数套到全组,
+   * 那个倍数必须每一张都做得到。
+   */
+  async function groupScaleLimit(role, groupKey) {
+    var slots = groupSlots(role, groupKey).filter(function (s) { return canAdjust(s); });
+    var plan = await groupPlan(role, groupKey);
+    var min = Infinity;
+    for (var i = 0; i < slots.length; i++) {
+      var s = slots[i];
+      var rec = await Store.getSource(s.path);
+      if (!rec || !rec.content || !rec.content.w) continue;
+      var target = await slotTarget(s);
+      var opts = slotRenderOpts(s, target, { content: rec.content });
+      var limit = Store.contentLimit(rec.content, opts);
+      if (!isFinite(limit)) continue;
+      var gh = groupHeightOf(plan, s);
+      var base = gh > 0 ? gh / rec.content.h : Store.fitScale(rec.content, opts);
+      if (!(base > 0)) continue;
+      var r = limit / base;
+      if (r < min) min = r;
+    }
+    if (!isFinite(min)) return 3;
+    return Math.max(1, Math.min(3, min));
+  }
+
+  /** 编辑器浮层的 DOM (建一次, 用完留着)。 */
+  function ensureEditorDom() {
+    var root = el('room-char-editor');
+    if (root) return root;
+    root = document.createElement('div');
+    root.id = 'room-char-editor';
+    root.className = 'room-char-editor';
+    root.hidden = true;
+    root.innerHTML =
+      '<div class="room-char-editor-panel">'
+      + '  <div class="room-char-editor-head">'
+      + '    <button type="button" class="room-char-editor-btn" data-act="cancel">取消</button>'
+      + '    <div class="room-char-editor-title" id="room-char-editor-title"></div>'
+      + '    <button type="button" class="room-char-editor-btn primary" data-act="save">保存</button>'
+      + '  </div>'
+      + '  <div class="room-char-editor-stage" id="room-char-editor-stage">'
+      + '    <canvas id="room-char-editor-canvas"></canvas>'
+      + '    <div class="room-char-editor-tip">拖动移动 · 双指捏合缩放 · 下面那根条也能调</div>'
+      + '  </div>'
+      + '  <div class="room-char-editor-controls">'
+      + '    <div class="room-char-editor-row">'
+      + '      <span class="room-char-editor-label">大小</span>'
+      + '      <input type="range" id="room-char-editor-scale" min="30" max="300" step="1" value="100">'
+      + '      <span class="room-char-editor-val" id="room-char-editor-scale-val">100%</span>'
+      + '    </div>'
+      + '    <div class="room-char-editor-row">'
+      + '      <button type="button" class="room-char-editor-btn" data-act="reset">还原</button>'
+      + '      <button type="button" class="room-char-editor-btn" data-act="apply">这一组一起调</button>'
+      + '    </div>'
+      + '    <div class="room-char-editor-hint" id="room-char-editor-hint"></div>'
+      + '  </div>'
+      + '</div>';
+    document.body.appendChild(root);
+
+    var canvas = el('room-char-editor-canvas');
+    canvas.addEventListener('pointerdown', editorPointerDown);
+    canvas.addEventListener('pointermove', editorPointerMove);
+    canvas.addEventListener('pointerup', editorPointerEnd);
+    canvas.addEventListener('pointercancel', editorPointerEnd);
+    // 双指捏合走 touch —— iOS 上第二根手指的 pointerdown 常常落到父容器上,
+    // 那样 pointers 里永远只有一个, 捏合没反应 (影院那边踩过, 注释在那边)。
+    canvas.addEventListener('touchstart', editorTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', editorTouchMove, { passive: false });
+    canvas.addEventListener('touchend', editorTouchEnd, { passive: false });
+
+    var range = el('room-char-editor-scale');
+    range.addEventListener('input', function () {
+      var ed = S.editor;
+      if (!ed) return;
+      var cap = ed.maxScale || 3;
+      ed.adjust.scale = Math.min(cap, Math.max(0.3, (Number(range.value) || 100) / 100));
+      range.value = String(Math.round(ed.adjust.scale * 100));
+      syncScaleUI();
+      drawEditor();
+    });
+
+    root.addEventListener('click', function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
+      if (!btn) return;
+      var act = btn.getAttribute('data-act');
+      if (act === 'cancel') closeEditor();
+      else if (act === 'save') saveEditor(false);
+      else if (act === 'apply') saveEditor(true);
+      else if (act === 'reset') resetEditor();
+    });
+    return root;
+  }
+
+  function loadImageEl(blob) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(blob);
+      var img = new Image();
+      img.onload = function () { resolve({ img: img, url: url }); };
+      img.onerror = function () {
+        try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+        reject(new Error('图片解不开（可能格式浏览器不支持）'));
+      };
+      img.src = url;
+    });
+  }
+
+  /** 打开编辑器。 */
+  async function openEditor(slot) {
+    if (!slot) return;
+    if (!canAdjust(slot)) {
+      toast('这张是九宫格动画, 格子线不能动', true);
+      return;
+    }
+    var rec = await Store.getSource(slot.path);
+    if (!rec || !rec.blob) {
+      toast('这张没有原图了 (可能是老版本存的), 重新传一次就能调', true);
+      return;
+    }
+    var root = ensureEditorDom();
+    var loaded = await loadImageEl(rec.blob);
+    var target = await slotTarget(slot);
+    var role = roleOf(S.role);
+    var plan = await groupPlan(role, slot.groupKey);
+    var adjust = await getAdjust(slot.path);
+
+    S.editor = {
+      slot: slot,
+      role: role,
+      src: rec,
+      content: rec.content,
+      img: loaded.img,
+      objUrl: loaded.url,
+      target: target,
+      groupHeight: groupHeightOf(plan, slot),
+      adjust: adjust,
+      canvas: el('room-char-editor-canvas'),
+      zoom: 1,
+      drag: null,
+      pinch: null,
+      groupCount: groupSlots(role, slot.groupKey).filter(function (s) {
+        return canAdjust(s);
+      }).length,
+    };
+
+    el('room-char-editor-title').textContent = slot.label;
+    var hint = el('room-char-editor-hint');
+    var gh = S.editor.groupHeight;
+    // 缩放条的上限 = 这一组真的能放到的倍数 (超出画布的部分会被切掉, 拉了也白拉)
+    var maxScale = await groupScaleLimit(role, slot.groupKey);
+    S.editor.maxScale = maxScale;
+    hint.textContent = '这一组共 ' + S.editor.groupCount + ' 张'
+      + (gh ? ' · 已经统一成一样大' : ' · 还没上传完, 暂时各自算')
+      + '。「这一组一起调」会把这次的调整套到全组。'
+      + '最多能放到 ' + Math.round(maxScale * 100) + '%（再大就超出画布了）。';
+    var range = el('room-char-editor-scale');
+    range.min = '30';
+    range.max = String(Math.round(maxScale * 100));
+    range.value = String(Math.round(adjust.scale * 100));
+    el('room-char-editor-scale-val').textContent = Math.round(adjust.scale * 100) + '%';
+
+    root.hidden = false;
+    root.classList.add('visible');
+    layoutEditor();
+    drawEditor();
+  }
+
+  function closeEditor() {
+    var ed = S.editor;
+    var root = el('room-char-editor');
+    if (root) {
+      root.hidden = true;
+      root.classList.remove('visible');
+    }
+    if (ed) {
+      if (ed.objUrl) { try { URL.revokeObjectURL(ed.objUrl); } catch (e) { /* ignore */ } }
+    }
+    S.editor = null;
+  }
+
+  /** 按舞台大小算预览缩放倍数 (最多 2.5 倍, 别放太大糊)。 */
+  function layoutEditor() {
+    var ed = S.editor;
+    if (!ed) return;
+    var stage = el('room-char-editor-stage');
+    if (!stage) return;
+    var rect = stage.getBoundingClientRect();
+    var availW = Math.max(80, (rect.width || 320) - 16);
+    var availH = Math.max(80, (rect.height || 320) - 40);
+    var z = Math.min(availW / ed.target[0], availH / ed.target[1], 2.5);
+    ed.zoom = Math.max(0.5, z);
+  }
+
+  /** 画预览 (棋盘格 + 内容 + 锚点线)。 */
+  function drawEditor() {
+    var ed = S.editor;
+    if (!ed || !ed.canvas || !ed.img) return;
+    var zoom = ed.zoom;
+    var cw = Math.max(1, Math.round(ed.target[0] * zoom));
+    var ch = Math.max(1, Math.round(ed.target[1] * zoom));
+    var canvas = ed.canvas;
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, cw, ch);
+
+    // 棋盘格 (透明底一眼能看出来)
+    var cell = Math.max(8, Math.round(14 * zoom));
+    for (var y = 0; y < ch; y += cell) {
+      for (var x = 0; x < cw; x += cell) {
+        ctx.fillStyle = ((x / cell + y / cell) % 2 === 0) ? '#ececec' : '#fafafa';
+        ctx.fillRect(x, y, cell, cell);
+      }
+    }
+
+    // 内容
+    var target = ed.target;
+    var opts = slotRenderOpts(ed.slot, target, {
+      content: ed.content,
+      scale: ed.adjust.scale,
+      dx: ed.adjust.dx,
+      dy: ed.adjust.dy,
+      groupHeight: ed.groupHeight,
+    });
+    var plan = Store.planDraw(ed.content, opts);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(ed.img, plan.sx, plan.sy, plan.sw, plan.sh,
+      plan.dx * zoom, plan.dy * zoom, plan.dw * zoom, plan.dh * zoom);
+
+    // 锚点线 (脚底/臀/枕就在这条线上)
+    var anchor = ed.slot.anchor;
+    if (anchor && Number.isFinite(anchor.y)) {
+      var ay = Math.round(anchor.y * zoom) + 0.5;
+      ctx.strokeStyle = 'rgba(230,60,60,.8)';
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, ay);
+      ctx.lineTo(cw, ay);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  function syncScaleUI() {
+    var ed = S.editor;
+    if (!ed) return;
+    var range = el('room-char-editor-scale');
+    var val = el('room-char-editor-scale-val');
+    var pct = Math.round(ed.adjust.scale * 100);
+    if (range) range.value = String(pct);
+    if (val) val.textContent = pct + '%';
+  }
+
+  function resetEditor() {
+    var ed = S.editor;
+    if (!ed) return;
+    ed.adjust = { scale: 1, dx: 0, dy: 0 };
+    syncScaleUI();
+    drawEditor();
+  }
+
+  // ---- 手势 ----
+
+  function editorPointerDown(e) {
+    var ed = S.editor;
+    if (!ed) return;
+    if (ed.pinch) return;   // 正在捏合 → 拖动先让位
+    e.preventDefault();
+    try { ed.canvas.setPointerCapture(e.pointerId); } catch (err) { /* 某些环境不支持 */ }
+    ed.drag = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      dx: ed.adjust.dx,
+      dy: ed.adjust.dy,
+    };
+  }
+
+  function editorPointerMove(e) {
+    var ed = S.editor;
+    if (!ed || !ed.drag || ed.drag.id !== e.pointerId || ed.pinch) return;
+    e.preventDefault();
+    ed.adjust.dx = ed.drag.dx + (e.clientX - ed.drag.startX) / ed.zoom;
+    ed.adjust.dy = ed.drag.dy + (e.clientY - ed.drag.startY) / ed.zoom;
+    drawEditor();
+  }
+
+  function editorPointerEnd(e) {
+    var ed = S.editor;
+    if (!ed || !ed.drag || ed.drag.id !== e.pointerId) return;
+    ed.drag = null;
+  }
+
+  function editorTouchStart(e) {
+    var ed = S.editor;
+    if (!ed || !e.touches || e.touches.length < 2) return;
+    e.preventDefault();
+    var a = e.touches[0], b = e.touches[1];
+    ed.pinch = {
+      dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+      scale: ed.adjust.scale,
+    };
+    ed.drag = null;
+  }
+
+  function editorTouchMove(e) {
+    var ed = S.editor;
+    if (!ed || !ed.pinch || !e.touches || e.touches.length < 2) return;
+    e.preventDefault();
+    var a = e.touches[0], b = e.touches[1];
+    var d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (ed.pinch.dist > 8) {
+      var cap = ed.maxScale || 3;
+      ed.adjust.scale = clamp(ed.pinch.scale * (d / ed.pinch.dist), 0.3, cap);
+      syncScaleUI();
+      drawEditor();
+    }
+  }
+
+  function editorTouchEnd(e) {
+    var ed = S.editor;
+    if (!ed) return;
+    if (!e.touches || e.touches.length === 0) ed.pinch = null;
+  }
+
+  /**
+   * 存。
+   * @param {boolean} applyToGroup true = 把这次的调整套到整组 (用户说的「这一组一起调」)
+   */
+  async function saveEditor(applyToGroup) {
+    var ed = S.editor;
+    if (!ed) return;
+    var slot = ed.slot;
+    var role = ed.role;
+    try {
+      if (applyToGroup) {
+        var n = await rerenderGroup(role, slot.groupKey, ed.adjust);
+        toast('这一组 ' + n + ' 张一起调好了');
+      } else {
+        await renderOne(slot, ed.src.blob, ed.content, ed.adjust, ed.groupHeight);
+        toast('调好了 · ' + slot.label);
+      }
+      S.custom = await Store.listFramePaths();
+      closeEditor();
+      render();
+    } catch (error) {
+      console.error('[room-char] 保存调整失败', error);
+      toast(error.message || '保存失败', true);
+    }
+  }
+
+  // ---------------------------------------------------------------- 统一大小
+
+  /** 把当前角色所有组按【统一高度】重画一遍。 */
+  async function handleUnify() {
+    var role = roleOf(S.role);
+    if (!role) return;
+    var keys = [];
+    role.slots.forEach(function (s) {
+      if (keys.indexOf(s.groupKey) < 0) keys.push(s.groupKey);
+    });
+    var total = 0;
+    try {
+      for (var i = 0; i < keys.length; i++) {
+        total += await rerenderGroup(role, keys[i]);
+      }
+      S.custom = await Store.listFramePaths();
+      render();
+      toast(total ? ('已把 ' + total + ' 张统一成一样大') : '这个角色还没有上传过图', !total);
+    } catch (error) {
+      console.error('[room-char] 统一大小失败', error);
+      toast(error.message || '统一失败', true);
     }
   }
 
@@ -595,6 +1172,11 @@
       batchBtn._bound = true;
       batchBtn.addEventListener('click', function () { el('room-char-batch-input').click(); });
     }
+    var unifyBtn = el('room-char-unify-btn');
+    if (unifyBtn && !unifyBtn._bound) {
+      unifyBtn._bound = true;
+      unifyBtn.addEventListener('click', handleUnify);
+    }
     var resetBtn = el('room-char-reset-btn');
     if (resetBtn && !resetBtn._bound) {
       resetBtn._bound = true;
@@ -641,6 +1223,8 @@
     bind: ensureBound,
     // 2026-12-12: 导出给探针用 —— 上传归一化的唯一入口
     saveSlotFrame: saveSlotFrame,
+    // 2026-12-14: 导出给探针用 —— 「调整」浮层的入口
+    openEditor: openEditor,
   };
 
   // 自初始化: 包一层 showScreen, 谁切到「我的人物」这一页就自动把清单渲染出来。

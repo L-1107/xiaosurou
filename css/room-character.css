@@ -123,3 +123,171 @@
 .room-char-toast.error {
   background: rgba(180, 30, 30, .9);
 }
+
+/* ============================================================================
+   「调整」浮层 (2026-12-14)
+   上传完还能自己再缩放移动 —— 交互抄的是「家庭影院」那套 (拖动 + 双指捏合),
+   这里多一根缩放条 (手机上双指容易误触)。
+   里面的图是【按目标画布的分辨率】画好再放大显示的, 所以预览是清晰的。
+   ========================================================================== */
+
+.room-char-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, .74);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+.room-char-editor[hidden] {
+  display: none;
+}
+
+.room-char-editor-panel {
+  width: min(96vw, 460px);
+  max-height: 94vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--secondary-bg, #fff);
+  color: var(--text-primary, #1f1f1f);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+}
+
+.room-char-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-color, #e0e0e0);
+}
+
+.room-char-editor-title {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.room-char-editor-btn {
+  flex: none;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #e0e0e0);
+  background: transparent;
+  color: var(--text-primary, #1f1f1f);
+  cursor: pointer;
+}
+
+.room-char-editor-btn.primary {
+  background: var(--accent-color, #007bff);
+  border-color: var(--accent-color, #007bff);
+  color: #fff;
+}
+
+.room-char-editor-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  overflow: hidden;
+}
+
+.room-char-editor-stage canvas {
+  touch-action: none;
+  cursor: grab;
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .18);
+}
+
+.room-char-editor-stage canvas:active {
+  cursor: grabbing;
+}
+
+.room-char-editor-tip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-secondary, #888);
+  pointer-events: none;
+}
+
+.room-char-editor-controls {
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-color, #e0e0e0);
+}
+
+.room-char-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.room-char-editor-row:last-of-type {
+  margin-bottom: 0;
+}
+
+.room-char-editor-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.room-char-editor-label,
+.room-char-editor-val {
+  font-size: 12px;
+  color: var(--text-secondary, #666);
+  min-width: 30px;
+}
+
+.room-char-editor-val {
+  text-align: right;
+}
+
+.room-char-editor-hint {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-secondary, #888);
+}
+
+/* ---- 格子里的「调整」小按钮 ---- */
+.room-char-cell {
+  position: relative;
+}
+
+.room-char-cell-adjust {
+  margin-top: 2px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 3px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #e0e0e0);
+  background: transparent;
+  color: var(--accent-color, #007bff);
+  cursor: pointer;
+}
+
+.room-char-cell-adjust:active {
+  background: var(--accent-color, #007bff);
+  color: #fff;
+  border-color: var(--accent-color, #007bff);
+}

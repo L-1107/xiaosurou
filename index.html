@@ -236,10 +236,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        别的玩家可以在这一页上传自己的人物图 —— 不用打包、不用起文件名,
        选完自动缩放到房间规定的画布并压缩。
        规格从房间的角色包推导 (room-character-spec.js), 存在独立 IndexedDB。 -->
-  <link rel="stylesheet" href="css/room-character.css?v=0.1.0">
-  <script src="modules/room-character-spec.js?v=0.1.4" defer></script>
-  <script src="modules/room-character-store.js?v=0.1.4" defer></script>
-  <script src="modules/room-character-ui.js?v=0.2.6" defer></script>
+  <link rel="stylesheet" href="css/room-character.css?v=0.1.1">
+  <script src="modules/room-character-spec.js?v=0.1.5" defer></script>
+  <script src="modules/room-character-store.js?v=0.1.5" defer></script>
+  <script src="modules/room-character-ui.js?v=0.2.7" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -4574,9 +4574,12 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
           <div class="settings-item">
             <div>
               <label>素材</label>
-              <div class="settings-desc">点格子换图; 不想一张张点就用「批量填充」</div>
+              <!-- 2026-12-14: 用户原话「传进去就大小不等, 很可能位置、大小不太满意」。
+                   → 加了【统一大小】(整组重画成一样大) 和 每格的【调整】(自己缩放移动)。 -->
+              <div class="settings-desc">点格子换图; 换完不满意, 点格子里的「调整」能自己再缩放移动; 不想一张张点就用「批量填充」</div>
             </div>
             <div class="settings-right">
+              <button id="room-char-unify-btn" class="settings-mini-btn">统一大小</button>
               <button id="room-char-batch-btn" class="settings-mini-btn">批量填充</button>
               <button id="room-char-reset-btn" class="settings-mini-btn">恢复内置</button>
             </div>

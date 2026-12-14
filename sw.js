@@ -3565,7 +3565,30 @@
 //     room-character-store.js 0.1.3→0.1.4、room-character-ui.js 0.2.5→0.2.6、
 //     pet-speech.js 0.1.0→0.1.1、pet-nest.css 0.0.21→0.0.22;
 //     room-sandbox/index.html 里 room-character-store.js 0.2.1→0.2.2、main.js pose74→pose75。
-const CACHE_VERSION = 'v0.2.222.0';
+// 2026-12-14 v0.2.223.0 —— 「我的人物」上传页: 素材能自己再缩放移动 + 组内统一大小
+//   用户原话:「我们内置动作图片倒是可以调好了再上, 后续别的用户替换的图片,
+//   传进去就大小不等, 很可能位置、大小不太满意, 能不能搞一个像家庭影院那种,
+//   传个图自己再缩放移动的功能呢? 主要是走路帧是很多张叠一起的」
+//   (用户选了「不做切片器」: 走路 12 张还是一张张分开传)
+//   · 真因: compress() 每一张图各算各的缩放系数 → 12 张走路帧 12 个系数
+//     → 同一只角色走起来一帧大一点一帧小一点。这就是「大小不等」。
+//   · room-character-spec.js: 槽位加 groupKey / anchor / anchorMode。
+//     锚点模式是量 11 张内置素材的 alpha 包围盒反推的 (脚本 measure_builtin_bbox.py):
+//     站立/走路 内容底边=296 (四张分毫不差)、坐 内容顶端+0.6×内容高=152 (两张精确命中)、
+//     躺 内容顶端=62-23 (40 / 38)。
+//   · room-character-store.js: 新增原图库 RoomCharacterSourceDB (存原图, 方便回来微调;
+//     单独一个库是因为小屋那边 getAll() 会把整条记录拉进内存, 原图跟着进去几十 MB);
+//     新增 measureContent() / planDraw() / fitScale() / renderFrame() ——
+//     按【内容】对齐到锚点 (原来按整张图贴边, 四周有透明留白时脚底会离锚点差一截)。
+//   · room-character-ui.js: 每格加「调整」按钮 → 全屏编辑器 (拖动移动 + 双指捏合 + 缩放条),
+//     变换【烘焙】进那张画布 (引擎一行都不用改); 「这一组一起调」把调整套到整组;
+//     顶部加「统一大小」按钮; 批量填充改成传完再统一重画。
+//   · 站立和走路差 1/1.09: 引擎播走路时把贴图放大 1.09 倍, 走路帧本来就该画小 1/1.09
+//     (实测内置: 站立内容高 240 / 走路 220 = 240/1.09)。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面三个模块 + room-character.css 都在预缓存清单里。
+//   ?v= bump: room-character-spec.js 0.1.4→0.1.5、room-character-store.js 0.1.4→0.1.5、
+//     room-character-ui.js 0.2.6→0.2.7、room-character.css 0.1.0→0.1.1。
+const CACHE_VERSION = 'v0.2.223.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

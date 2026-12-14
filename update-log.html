@@ -166,6 +166,36 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 5.01 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.01</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">上传页的素材，传上去之后你自己还能再缩放移动</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>我们内置动作图片倒是可以调好了再上，后续别的用户替换的图片，传进去就大小不等，很可能位置，大小不太满意，能不能搞一个像家庭影院那种，传个图自己再缩放移动的功能呢？主要是走路帧是很多张叠一起的</strong>」。</li>
+          <li><strong>找到真因了</strong> —— 以前每一张图<strong>各算各的缩放系数</strong>，12 张走路帧就是 12 个系数，所以同一只角色走起来<strong>一帧大一点、一帧小一点</strong>。这就是「大小不等」。</li>
+          <li><strong>每格右下角多了「调整」</strong> —— 点开能<strong>拖动移动、双指捏合缩放</strong>（跟家庭影院那套一样），另外还给了根缩放条，手机上更好使。调完直接烘焙进那张画布，小屋那边一个字都不用改。</li>
+          <li><strong>「这一组一起调」</strong> —— 调一张就能把整组都套上同一个调整，不用一张张调 12 次。</li>
+          <li><strong>顶上多了「统一大小」</strong> —— 一键把这个角色所有组重画成一样大。</li>
+          <li><strong>位置也修了</strong> —— 以前按整张图贴边，你传的图四周有透明留白时<strong>脚底会离地</strong>。现在按<strong>内容</strong>对齐到锚点，规则是量了 11 张内置素材反推出来的，能把内置素材自己的构图原样复现。</li>
+          <li>走路帧还是 12 张分开传（你选的），<strong>没做切片器</strong>。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>验过的</strong> —— 新探针 <strong>35 项</strong>全绿：槽位带组和锚点、<strong>内容框量得准</strong>（两遍扫描，误差 0）、脚底落在 296 / 臀落在 152 / 枕落在 39、<strong>两张宽度不同的走路帧存下来内容高度一样</strong>（220 vs 220）、走路高度 = 站立 ÷ 1.09（220×1.09=239.8 ≈ 240）、宠物缩进身体框、<strong>原图留着能回来再调</strong>、浮层能开能调能存、<strong>「这一组一起调」全组倍数一致</strong>、「统一大小」之后全组一样高、控制台 0 error。<strong>把这次的文件退回 HEAD 再跑同一个探针，报红 30 条</strong>，你说的 10 条症状一条不落全被抓住 —— 确认这探针真能抓到这个 bug。</li>
+          <li><strong>动引擎了吗</strong> —— 没有。<strong>小屋那边一个字都没改</strong>，变换是<strong>直接画进那张 192×304 的画布</strong>里的，引擎照旧按「画布 + 锚点」算站位，所以不会出现角色陷进地板或者悬空。</li>
+          <li><strong>没做的</strong> —— 没做切片器（你选的）；没让九宫格（泡澡那张 3×3）能手动调（它的格子线必须跟屋里那张一模一样，一缩放动画就错帧）；没做一次打包上传；没给桌宠（AI 生成的那套图集）加编辑器。</li>
+          <li><strong>只能你手上试的</strong> —— 手机上拖动和双指捏合的手感、浮层在窄屏上的排版、缩放条的手感 —— 这几样我这边是无头浏览器验的，真机走一趟才准。</li>
+          <li><strong>几个既有的失败（不是我弄的）</strong> —— <code>pet-action-directive</code> 107/1、<code>pet-image</code> 100/2、<code>probe_room_duo_slots</code> 14/16、<code>probe_room_names</code> 14/15：这四条在 origin/main 基线上<strong>一模一样地红</strong>（基线用单独开的 worktree 跑过），是探针没跟上 12-11/12-13 的页签和文案改动。</li>
+        </ul>
+      </div>
+    </div>
+
     <!-- 5.00 版本 -->
     <div class="version-card">
       <div class="version-header">
