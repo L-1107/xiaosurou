@@ -269,8 +269,15 @@
    *   (角色包里也删了)。它现在只会: 坐(笑) / 坐地(笑) / 趴地上 / 睡觉。
    */
   var PET_POSES = { sit: 1, sit_floor: 1, rest: 1, sleep: 1 };
-  /** 猫不做的动作 —— 就算家具开放了也别让它硬上 (猫不搓泡泡/不泡澡/不坐吧台/不看书工作)。 */
-  var PET_NO_POSES = { sit_bar: 1, bathe: 1, scrub: 1, toggle_tv: 1, read: 1, work: 1 };
+  /**
+   * 猫不做的动作。
+   *
+   * 🔴 2026-12-14 用户原话:「反正它很小一坨, 宠物什么动作都正常」
+   *   → 以前这里挡了 6 个动作 (搓泡泡/泡澡/坐吧台/看书/工作/开关电视),
+   *     现在猫都能上 (姿势不够就用它自己的动作图顶上, 见 RoomScene 的 fallbackActionDefinition)。
+   *   → 只剩吧凳 —— 用户原话「好像只有吧凳放不下它, 吧凳就算了」。
+   */
+  var PET_NO_POSES = { sit_bar: 1 };
 
   /** 巡视会去的房间 (用户 2026-12-12: 「它想去哪间就去哪间，也别给房间加权重」)。 */
   var ROOMS = ['home', 'bedroom', 'study', 'bathroom', 'garden'];
@@ -286,11 +293,19 @@
       var roomId = room && room.roomId;
       if (!roomId) return;
       (room.furniture || []).forEach(function (f) {
-        var acts = (f && f.interactions) || [];
+        // 2026-12-14: 宠物能待的交互 = 它自己的槽位 (petInteractions);
+        //   没写就退回家具自己的交互。宠物现在【每件家具】都能待。
+        // ⚠ 不能写 `f.petInteractions || f.interactions` —— 空数组是 truthy!
+        //   那样「猫没有槽位」的家具 (吧凳) 会拿到 [], 而「有槽位但这次没报上来」的
+        //   老家具 (宠物角/卧室地毯/影院沙发) 也拿不到回退 → 猫巡视不到它们。
+        //   正确: petInteractions 是数组就以它为准 (空 = 猫不待这儿),
+        //   不是数组 (老数据没这个字段) 才回退到家具自己的交互。
+        var acts = Array.isArray(f && f.petInteractions)
+          ? f.petInteractions
+          : ((f && f.interactions) || []);
         for (var i = 0; i < acts.length; i++) {
           var act = acts[i];
           if (PET_NO_POSES[act]) continue;
-          if (!PET_POSES[act]) continue;
           spots.push({ roomId: roomId, furnitureId: f.id, interaction: act, label: f.label || f.id });
           break;   // 一件家具挑一个猫能做的动作就够
         }
@@ -449,15 +464,29 @@
     var body = String(text == null ? '' : text);
     if (!body) return null;
 
-    // ① 「到我这儿 / 过来」→ 去用户现在所在的那间房
+    // ① 「到我这儿 / 过来」→ 走到用户身边
+    //
+    // 🔴 2026-12-14 用户原话:「让它到我这里来, 就不行它就没动」
+    //   → 以前这里一律发 petTravel(主人的房间) —— 宠物跟主人在【同一间房】时,
+    //     travelPet 直接 return {moved:false} → 它压根不动 (用户看到的就是「没动」)。
+    //   → 现在分两种: 同一间房 → 走过来 (come); 不同间房 → 先过去, 再走过来。
     if (/(到我(这|那)儿|到我这里|到我身边|过来|回我这|来我|到我旁)/.test(body)) {
       var owner = null;
+      var petNow = null;
       var chars = (state && state.characters) || [];
       for (var i = 0; i < chars.length; i++) {
-        if (chars[i] && chars[i].id === 'owner') { owner = chars[i]; break; }
+        if (!chars[i]) continue;
+        if (chars[i].id === 'owner') owner = chars[i];
+        if (chars[i].id === 'pet') petNow = chars[i];
       }
       if (owner && owner.current_room) {
-        return { kind: 'travel', roomId: owner.current_room, label: '到你那儿' };
+        var petRoom = (petNow && petNow.current_room) || '';
+        var sameRoom = !petRoom || petRoom === owner.current_room;
+        return {
+          kind: sameRoom ? 'come' : 'travel',
+          roomId: owner.current_room,
+          label: '到你那儿',
+        };
       }
     }
 
@@ -486,11 +515,18 @@
           var item = list[f];
           if (!item || !item.label) continue;
           if (body.indexOf(item.label) < 0) continue;
-          var acts = item.interactions || [];
+          // 2026-12-14: 用【宠物自己的】交互 (petInteractions) —— 家具自己的交互列表
+          //   里有些是猫做不了的 (泡澡/搓泡泡), 现在猫有自己那份。
+          // ⚠ 同 petSpots: 空数组是 truthy, 不能用 `||` 回退。
+          var acts = Array.isArray(item.petInteractions)
+            ? item.petInteractions
+            : (item.interactions || []);
           var petAct = '';
           for (var a = 0; a < acts.length; a++) {
-            if (PET_POSES[acts[a]]) { petAct = acts[a]; break; }
+            if (!PET_NO_POSES[acts[a]]) { petAct = acts[a]; break; }
           }
+          // 猫在这件家具上没有能做的动作 (吧凳) → 换下一件匹配的家具
+          if (!petAct) continue;
           return {
             kind: 'wander',
             furnitureId: item.id,
@@ -514,6 +550,15 @@
   async function runPetCommand(cmd) {
     if (!cmd) return null;
     try {
+      if (cmd.kind === 'come') {
+        // 先确保跟主人在同一间房 (不在就先过去), 再真的走到主人身边
+        var t0 = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
+        await new Promise(function (r) { setTimeout(r, 800); });
+        var c0 = await window.gardenRoomRequest({ kind: 'petCome' }, 25000);
+        console.log('[花园小屋·猫] 用户让它' + (cmd.label || '到你那儿') + ':',
+          JSON.stringify(t0), '→', JSON.stringify(c0));
+        return c0;
+      }
       if (cmd.kind === 'travel' && cmd.roomId) {
         var r = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
         console.log('[花园小屋·猫] 用户让它' + (cmd.label || '去别处') + ':', JSON.stringify(r));

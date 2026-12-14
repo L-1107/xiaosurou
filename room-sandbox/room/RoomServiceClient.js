@@ -657,12 +657,27 @@ export class RoomServiceClient {
         const interactions = Array.isArray(item.interactions)
           ? item.interactions.filter(Boolean)
           : [];
+        // 2026-12-14: 宠物能待的交互 = 【宠物自己的槽位】(petSlots)
+        //   + 【老 interactionSlots 里 actorIds 写了 pet 的那些】。
+        //   ⚠ 只看 petSlots 会漏掉一半: 宠物角 / 卧室地毯 / 影院沙发 / 大床的宠物位
+        //     一直写在 interactionSlots 里 → 宿主拿到 petInteractions=[] → 猫巡视不到它们。
+        const petInteractions = [];
+        for (const source of [item.petSlots || {}, item.interactionSlots || {}]) {
+          for (const key of Object.keys(source)) {
+            const list = source[key];
+            if (!Array.isArray(list)) continue;
+            if (!list.some((slot) => Array.isArray(slot.actorIds) && slot.actorIds.includes("pet"))) continue;
+            if (!petInteractions.includes(key)) petInteractions.push(key);
+          }
+        }
         // 只报「能交互」的 —— 茶几、地毯这种摆着好看的家具对 AI 没意义
+        //   (2026-12-14: 没有人类交互的家具, 宠物也不要 —— 用户原话「没有人类交互的家具就算了」)
         if (!interactions.length) continue;
         furniture.push({
           id: item.id,
           label: typeof scene.furnitureLabel === "function" ? scene.furnitureLabel(item) : item.id,
           interactions: interactions.slice(),
+          petInteractions,
         });
       }
       const doors = (initial.doors ?? []).map((door) => ({
@@ -794,8 +809,12 @@ export class RoomServiceClient {
     const walked = await this.walkPetToDoor(target);
 
     record.room = target;
-    // 这间房没记过落点 -> 留空, 让它用种子位置
-    delete record.positions[target];
+    // 这间房没记过落点 -> 用【种子位置】, 别删成空。
+    // (2026-12-14: 删成空的话 position 会变 null -> 宿主拿不到猫的坐标 ->
+    //  巡视/提示词里「猫在哪」就缺了。同 travelCompanion 那天修过的同一个坑。)
+    const seed = this.seedPositionFor(target, "pet");
+    if (seed) record.positions[target] = seed;
+    else delete record.positions[target];
     record.active_furniture_id = null;
     record.interaction = null;
     record.slot_id = null;
@@ -861,9 +880,15 @@ export class RoomServiceClient {
     // ① 猫能用的家具
     const candidates = [];
     for (const entry of scene.furniture.values()) {
-      const slots = entry.state.interactionSlots || {};
-      for (const interaction of Object.keys(slots)) {
-        const list = Array.isArray(slots[interaction]) ? slots[interaction] : [];
+      // 2026-12-14: 宠物的槽位单独放在 petSlots 里 (人类那边一个字没动) —— 两边一起找。
+      const humanSlots = entry.state.interactionSlots || {};
+      const petSlots = entry.state.petSlots || {};
+      const interactions = new Set([...Object.keys(humanSlots), ...Object.keys(petSlots)]);
+      for (const interaction of interactions) {
+        const list = [
+          ...(Array.isArray(humanSlots[interaction]) ? humanSlots[interaction] : []),
+          ...(Array.isArray(petSlots[interaction]) ? petSlots[interaction] : []),
+        ];
         const usable = list.some((slot) => Array.isArray(slot.actorIds) && slot.actorIds.includes("pet"));
         if (!usable) continue;
         // 猫没画的姿势 (坐吧台/泡澡/搓泡泡) 直接跳过
@@ -917,6 +942,68 @@ export class RoomServiceClient {
       const y = cy + dy;
       if (x === cx && y === cy) continue;
       if (scene.isWalkable(x, y)) return { x, y };
+    }
+    return null;
+  }
+
+  /**
+   * 让宠物走到用户 (owner) 身边。
+   *
+   * 🔴 2026-12-14 用户原话:「刚才我让宠物去别的房间, 它都能去, 但让它到我这里来, 就不行它就没动」
+   *   → 以前「到我这儿」一律走 petTravel(主人的房间): 宠物跟主人在同一间房时,
+   *     travelPet 直接 return {moved:false} → 它压根不动 (用户看到的就是「没动」)。
+   *   → 现在同房间就真的走过来。
+   *
+   * @returns {Promise<{ok:boolean, moved?:boolean, tile?:object, error?:string}>}
+   */
+  async comeToOwner() {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const pet = scene.actors?.get("pet");
+    if (!pet) return { ok: false, error: "pet_not_here" };
+    const owner = scene.actors?.get("owner");
+    if (!owner) return { ok: false, error: "owner_not_here" };
+    // 它正趴在哪件家具上 → 先把它放回地面 (家具槽位上的位置走不了)
+    try { scene.restoreActorFootAnchor?.(pet); } catch (_e) { /* ignore */ }
+    const tile = this.tileNearOwner(pet);
+    if (!tile) return { ok: false, error: "no_free_tile" };
+    const moved = scene.moveCharacter("pet", tile, {});
+    if (!moved) return { ok: false, error: "move_failed" };
+    await this.waitForCharacterIdle("pet");
+    return { ok: true, moved: true, tile };
+  }
+
+  /** 用户身边一格能走的地方 (猫要站到那儿去) */
+  tileNearOwner(pet) {
+    const scene = this.scene();
+    if (!scene || typeof scene.isWalkable !== "function") return null;
+    const owner = scene.actors?.get("owner");
+    const cur = owner?.state?.position || {};
+    const cx = Number(cur.x);
+    const cy = Number(cur.y);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+    const petPos = pet?.state?.position || {};
+    const px = Number(petPos.x);
+    const py = Number(petPos.y);
+    // 2026-12-14: 半径从 [1,2,3] 放到 [1..8]。
+    //   实测: owner 的种子位置 (32,70) 正好压在【厨房橱柜 + 吧凳】的 footprint 上,
+    //   3 格内合法可走格 = 0 → 猫在 3 格里找不到落脚点 → no_free_tile → 猫压根不动。
+    for (const r of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      for (let dy = -r; dy <= r; dy += 1) {
+        for (let dx = -r; dx <= r; dx += 1) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = cx + dx;
+          const y = cy + dy;
+          if (!scene.isWalkable(x, y)) continue;
+          if (Number.isFinite(px) && Number.isFinite(py) && x === px && y === py) continue;
+          return { x, y };
+        }
+      }
+    }
+    // 兜底: 用户脚下就在家具里 → 退到全图离他最近的那格可走地 (实测能拿到 (32,66))
+    if (typeof scene.nearestWalkableTile === "function") {
+      const nearest = scene.nearestWalkableTile({ x: cx, y: cy });
+      if (nearest && !(nearest.x === px && nearest.y === py)) return nearest;
     }
     return null;
   }

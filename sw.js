@@ -3639,7 +3639,32 @@
 //   · pet-speech.js: patrolTick 接受外部传进来的身份 (o.petRow)。
 //   ⚠️ CACHE_VERSION 必须 bump: 两个文件都在预缓存清单里。
 //   ?v= bump: room-pet-proactive.js 0.2.3→0.2.4、pet-speech.js 0.1.2→0.1.3。
-const CACHE_VERSION = 'v0.2.226.0';
+// 2026-12-14 v0.2.227.0 —— 宠物能待的家具扩到 7 件 + 「让它到我这儿来」真会走过来
+//   用户原话:「刚才我让宠物去别的房间, 它都能去, 但让它到我这里来, 就不行它就没动」
+//     「宠物好像只能跟几个家具互动, 我要的是它能跟每个家具互动, 反正它很小一坨,
+//       你给每个家具都搞一个宠物的槽位吧, 如果我后续指定了贴图就用指定的贴图,
+//       没指定的就随便用它的动作图, 反正宠物什么动作都正常...好像只有吧凳放不下它, 吧凳就算了」
+//     「忘了说, 没有人类交互的家具就算了」
+//     「不只四件吧? 书房沙发, 它自己的窝, 卧室地垫都能去吗」
+//   · 宠物能待的家具 = 7 件 (客厅沙发/宠物角/卧室地毯/粉色欧式大床/书房影院沙发/浴缸/浴室地垫);
+//     唯一去不了的还是吧凳 (用户:「吧凳就算了」); 没人类交互的家具一律不加。
+//     宠物位置写进家具自己的 petSlots —— 人类那边 (interactionSlots / interactions) 一个字没动。
+//   · houseMap 的 petInteractions 改成同时算 petSlots + 老 interactionSlots 里 actorIds=pet 的槽位
+//     (宠物角/卧室地毯/影院沙发/大床 一直写在那儿)。之前只算 petSlots → 这几件报成空数组,
+//     宿主拿到的可用交互是空的 → 猫巡逻时压根不会挑中它们。
+//   · modules/room-pet-proactive.js: petSpots / 「趴到XX上」改用「petInteractions 是数组就以它为准」
+//     (空数组是 truthy, 原来的 || 回退是错的)。
+//   · RoomScene.js: selectInteractionSlot 把 petSlots 和 interactionSlots 合起来用 (谁能用哪个槽位
+//     由槽位自己的 actorIds 决定); 槽位可写 pose (以后指定贴图的入口); 角色没画那张姿势就用
+//     fallbackActionDefinition 顶上; 宠物不再被「没画这个姿势」挡住 (只剩吧凳)。
+//   · RoomServiceClient.js: comeToOwner/tileNearOwner —— 同房就真的走过来 (不是空操作);
+//     搜索半径 3→8 + nearestWalkableTile 兜底 (实测用户脚下压在厨房橱柜+吧凳上, 3 格内 0 个可站格);
+//     travelPet 换房时写种子位置 (别删成空, 否则 position 变 null, 宿主拿不到猫的坐标)。
+//   ⚠️ CACHE_VERSION 必须 bump: room-pet-proactive.js / RoomScene.js / RoomServiceClient.js /
+//     embed-bridge.js / 3 个 initial-state.json 都在预缓存清单里。
+//   ?v= bump: room-pet-proactive.js 0.2.4→0.2.5、embed-bridge.js 0.5.1→0.5.2、
+//     RoomScene.js pose71→pose72、RoomServiceClient.js store6→store7、initial-state.json 14→15。
+const CACHE_VERSION = 'v0.2.227.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

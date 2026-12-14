@@ -412,7 +412,7 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-10: 女娃泡澡贴图重新定位 (往下挪+往左挪, 让手靠缸内左壁) → v=12 破缓存
       // 2026-12-11: 浴室地垫加「搓泡泡」; 地垫命中区改成只圈板凳那一小块 (solid 遮罩),
       //   不再整块 pointerPassthrough —— 用户原话「不圈地垫, 圈那个板凳就是了嘛」→ v=14 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=14`);
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=15`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     this.load.tilemapTiledJSON(`room-${roomId}-map`, `room/data/rooms/${roomId}/room-map.json?v=3`);
@@ -2642,9 +2642,144 @@ export class RoomScene extends Phaser.Scene {
    * @param {string} interaction    交互名 (sit / sleep / bathe / ...)
    * @returns {boolean}
    */
+  /**
+   * 这个角色有没有这个姿势的贴图?
+   * (权威 = character-pack 里这个角色的 actions —— 缺图就是没有)
+   */
+  actorHasActionPose(actor, pose) {
+    if (!pose) return false;
+    try {
+      const role = this.characterPack.roles?.[actor?.state?.id];
+      const outfit = role?.outfits?.[this.characterOutfitId(actor.state.id)];
+      const actions = outfit?.frames?.actions;
+      if (!actions) return false;
+      const value = actions[pose];
+      if (typeof value === "string") return !!value;
+      return !!value && typeof value === "object" && Object.keys(value).length > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * 角色没有某个姿势的贴图 → 退到它自己有的那一张 (只给宠物用)。
+   *
+   * 2026-12-14 用户原话:「没指定的就随便用它的动作图, 反正宠物什么动作都正常」
+   * → 宠物画的只有 坐/坐地/趴地上/睡觉 四张, 别的家具就拿「坐」顶上。
+   */
+  fallbackActionDefinition(actor) {
+    const table = [
+      { pose: "sit", anchor: "hipAnchor", canvas: "seated" },
+      { pose: "sit_floor", anchor: "hipAnchor", canvas: "seated" },
+      { pose: "rest", anchor: "pillowAnchor", canvas: "lying" },
+      { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
+    ];
+    for (const def of table) {
+      if (this.actorHasActionPose(actor, def.pose)) return { ...def, free: false };
+    }
+    return null;
+  }
+
+  /**
+   * 这个角色有没有这个姿势的贴图?
+   * (权威 = character-pack 里这个角色的 actions —— 缺图就是没有)
+   */
+  actorHasActionPose(actor, pose) {
+    if (!pose) return false;
+    try {
+      const role = this.characterPack.roles?.[actor?.state?.id];
+      const outfit = role?.outfits?.[this.characterOutfitId(actor.state.id)];
+      const actions = outfit?.frames?.actions;
+      if (!actions) return false;
+      const value = actions[pose];
+      if (typeof value === "string") return !!value;
+      return !!value && typeof value === "object" && Object.keys(value).length > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * 角色没有某个姿势的贴图 → 退到它自己有的那一张 (只给宠物用)。
+   *
+   * 2026-12-14 用户原话:「没指定的就随便用它的动作图, 反正宠物什么动作都正常」
+   * → 宠物画的只有 坐/坐地/趴地上/睡觉 四张, 别的家具就拿「坐」顶上。
+   */
+  fallbackActionDefinition(actor) {
+    const table = [
+      { pose: "sit", anchor: "hipAnchor", canvas: "seated" },
+      { pose: "sit_floor", anchor: "hipAnchor", canvas: "seated" },
+      { pose: "rest", anchor: "pillowAnchor", canvas: "lying" },
+      { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
+    ];
+    for (const def of table) {
+      if (this.actorHasActionPose(actor, def.pose)) return { ...def, free: false };
+    }
+    return null;
+  }
+
+  /**
+   * 这个角色有没有这个姿势的贴图?
+   * (权威 = character-pack 里这个角色的 actions —— 缺图就是没有)
+   */
+  actorHasActionPose(actor, pose) {
+    if (!pose) return false;
+    try {
+      const role = this.characterPack.roles?.[actor?.state?.id];
+      const outfit = role?.outfits?.[this.characterOutfitId(actor.state.id)];
+      const actions = outfit?.frames?.actions;
+      if (!actions) return false;
+      const value = actions[pose];
+      if (typeof value === "string") return !!value;
+      return !!value && typeof value === "object" && Object.keys(value).length > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * 角色没有某个姿势的贴图 → 退到它自己有的那一张 (只给宠物用)。
+   *
+   * 2026-12-14 用户原话:「没指定的就随便用它的动作图, 反正宠物什么动作都正常」
+   * → 宠物画的只有 坐/坐地/趴地上/睡觉 四张, 别的家具就拿「坐」顶上。
+   */
+  fallbackActionDefinition(actor) {
+    const table = [
+      { pose: "sit", anchor: "hipAnchor", canvas: "seated" },
+      { pose: "sit_floor", anchor: "hipAnchor", canvas: "seated" },
+      { pose: "rest", anchor: "pillowAnchor", canvas: "lying" },
+      { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
+    ];
+    for (const def of table) {
+      if (this.actorHasActionPose(actor, def.pose)) return { ...def, free: false };
+    }
+    return null;
+  }
+
   actorSupportsInteraction(actor, entry, interaction) {
     const definition = ACTION_POSES[interaction];
     if (!definition) return true;          // 不需要姿势贴图的交互 (例: toggle_tv 开关电视)
+    // 🔴 2026-12-14 用户原话:「反正它很小一坨, 宠物什么动作都正常」
+    //   → 宠物不再被「没画这个姿势」挡住: 它用自己有的动作图顶上 (见 placeActorAtFurnitureAction)。
+    //   唯一例外: 吧凳 (sit_bar) —— 用户原话「好像只有吧凳放不下它, 吧凳就算了」。
+    if (actor?.state?.id === "pet") {
+      if (interaction === "sit_bar") return false;
+      return true;
+    }
+    // 🔴 2026-12-14 用户原话:「反正它很小一坨, 宠物什么动作都正常」
+    //   → 宠物不再被「没画这个姿势」挡住: 它用自己有的动作图顶上 (见 placeActorAtFurnitureAction)。
+    //   唯一例外: 吧凳 (sit_bar) —— 用户原话「好像只有吧凳放不下它, 吧凳就算了」。
+    if (actor?.state?.id === "pet") {
+      if (interaction === "sit_bar") return false;
+      return true;
+    }
+    // 🔴 2026-12-14 用户原话:「反正它很小一坨, 宠物什么动作都正常」
+    //   → 宠物不再被「没画这个姿势」挡住: 它用自己有的动作图顶上 (见 placeActorAtFurnitureAction)。
+    //   唯一例外: 吧凳 (sit_bar) —— 用户原话「好像只有吧凳放不下它, 吧凳就算了」。
+    if (actor?.state?.id === "pet") {
+      if (interaction === "sit_bar") return false;
+      return true;
+    }
     const role = this.characterPack.roles?.[actor.state.id];
     const outfit = role?.outfits?.[this.characterOutfitId(actor.state.id)];
     const actions = outfit?.frames?.actions;
@@ -2700,8 +2835,13 @@ export class RoomScene extends Phaser.Scene {
   }
 
   selectInteractionSlot(entry, interaction, actor, requestedSlotId) {
-    const configured = entry.state.interactionSlots?.[interaction];
-    if (!Array.isArray(configured) || configured.length === 0) {
+    // 2026-12-14: 宠物的槽位单独放在 petSlots 里 (人类那边一个字没动),
+    //   这里把两边的槽位合起来 —— 谁能用哪个, 由槽位自己的 actorIds 决定。
+    const configured = [
+      ...(Array.isArray(entry.state.interactionSlots?.[interaction]) ? entry.state.interactionSlots[interaction] : []),
+      ...(Array.isArray(entry.state.petSlots?.[interaction]) ? entry.state.petSlots[interaction] : []),
+    ];
+    if (configured.length === 0) {
       return {
         id: interaction,
         anchor: entry.state.actionAnchors?.[interaction] ?? null,
@@ -2823,6 +2963,15 @@ export class RoomScene extends Phaser.Scene {
       slotId: slot?.id ?? interaction,
       anchor: { ...anchor },
       scale: Number(slot?.scale) || Number(entry.state.actionScale) || 1,
+      // 2026-12-14: 槽位上写了 pose → 用那张贴图
+      //   (用户原话「如果我后续指定了贴图就用指定的贴图, 没指定的就随便用它的动作图」)
+      pose: slot?.pose ?? null,
+      // 2026-12-14: 槽位上写了 pose → 用那张贴图
+      //   (用户原话「如果我后续指定了贴图就用指定的贴图, 没指定的就随便用它的动作图」)
+      pose: slot?.pose ?? null,
+      // 2026-12-14: 槽位上写了 pose → 用那张贴图
+      //   (用户原话「如果我后续指定了贴图就用指定的贴图, 没指定的就随便用它的动作图」)
+      pose: slot?.pose ?? null,
       // 摆位工具 (2026-10-11): slot 级深度覆盖。没配就回退 ACTION_POSES 写死的
       // depthBoost (sleep=0 / rest=5), 老数据不写这个字段也照常工作。
       depthOffset: optionalNumber(slot?.depthOffset),
@@ -3005,7 +3154,7 @@ export class RoomScene extends Phaser.Scene {
 
   placeActorAtFurnitureAction(actor, entry) {
     const active = actor.activeFurnitureAction;
-    const definition = ACTION_POSES[active?.interaction];
+    let definition = ACTION_POSES[active?.interaction];
     if (!active || !definition) return false;
     const scale = Number(active.scale) || Number(entry.state.actionScale) || 1;
     // 🔴 2026-10-12 用户指出: 坐在地上和坐在有高度的家具上不是同一个姿势。
@@ -3014,7 +3163,15 @@ export class RoomScene extends Phaser.Scene {
     // 不改 interaction 名 / 不动 DB —— 只是同一个 sit 在贴地家具上换一张贴图,
     // 所以后端槽位、菜单文案、双人合成图全都原样工作。
     const onFloorLayer = entry.state.layers?.some((layer) => layer.role === "floor");
-    const pose = definition.pose === "sit" && onFloorLayer ? "sit_floor" : definition.pose;
+    // 2026-12-14: 槽位上指定了贴图 → 用那张; 没指定 → 按交互的默认姿势。
+    let pose = active.pose || (definition.pose === "sit" && onFloorLayer ? "sit_floor" : definition.pose);
+    // 2026-12-14: 宠物没有这个姿势的贴图 → 退到它自己有的动作图 (它很小, 什么动作都正常)。
+    if (!this.actorHasActionPose(actor, pose)) {
+      const fallback = this.fallbackActionDefinition(actor);
+      if (!fallback) return false;
+      definition = fallback;
+      pose = fallback.pose;
+    }
     const frame = definition.pose === "work" ? actor.actionFrame : null;
     const textureKey = this.characterActionTextureKey(actor.state.id, pose, frame);
     const target = {
