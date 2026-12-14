@@ -160,6 +160,13 @@
         } else if (kind === 'petCome') {
           // 2026-12-14: 猫走到用户身边 (「让它到我这里来」)
           promise = client.comeToOwner();
+        } else if (kind === 'charAdjust') {
+          // 2026-12-14: 「在屋里调」—— 宿主让小屋把某个角色摆出来,
+          //   等用户在【屋里实际画面】上拖完点【完成】才回包 (可能要等好几分钟)。
+          var adjust = globalThis.__roomCharAdjust;
+          promise = Promise.resolve(typeof adjust === 'function'
+            ? adjust(cmd)
+            : { ok: false, error: 'char_adjust_unsupported' });
         } else if (kind === 'capture') {
           // 🔴 2026-12-11: 抓一帧屋里的画面 (给主 API 真的看到, 不是文字描述)
           var capture = globalThis.__roomCaptureFrame;

@@ -31,6 +31,7 @@
     slots: null,          // { roles: [...] }
     role: 'owner',
     custom: new Set(),    // 用户换过的贴图路径
+    picked: new Set(),     // 2026-12-14: 用户勾选的贴图路径 (统一大小只动这些)
     pendingPath: '',      // 单张上传: 当前要填的格子
     thumbs: [],           // 缩略图 objectURL, 换页时统一 revoke
     identity: { ownerName: '', companionName: '', petName: '' },  // IndexedDB 里存着的三个名字
@@ -158,6 +159,8 @@
       //   按钮套按钮是无效 HTML, 事件也会打架。改成 div + role=button。
       var cell = document.createElement('div');
       cell.className = 'room-char-cell' + (S.custom.has(slot.path) ? ' custom' : '');
+      // 2026-12-14: 记一下这张是哪个格子 (探针/调试要按路径找)
+      cell.dataset.path = slot.path;
       cell.setAttribute('role', 'button');
       cell.tabIndex = 0;
 
@@ -207,6 +210,22 @@
       cell.appendChild(thumb);
       cell.appendChild(name);
       cell.appendChild(meta);
+      // 2026-12-14: 「选」—— 用户自己决定哪些图算一组。
+      //   用户原话: 「那个一组统一大小的, 最好能选择哪些图是一组的,
+      //              不可能走路帧和躺床图一样大小啊」。
+      var isPicked = S.picked.has(slot.path);
+      var pickBtn = document.createElement('button');
+      pickBtn.className = 'room-char-cell-pick' + (isPicked ? ' on' : '');
+      pickBtn.type = 'button';
+      pickBtn.textContent = isPicked ? '已选' : '选';
+      pickBtn.setAttribute('aria-pressed', isPicked ? 'true' : 'false');
+      pickBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        e.preventDefault();
+        togglePicked(slot.path);
+      });
+      cell.appendChild(pickBtn);
+      if (isPicked) cell.classList.add('picked');
       cell.addEventListener('click', function (e) {
         // 点的是「调整」按钮就别弹文件选择框
         if (e.target && e.target.closest && e.target.closest('.room-char-cell-adjust')) return;
@@ -226,11 +245,11 @@
         var adjBtn = document.createElement('button');
         adjBtn.className = 'room-char-cell-adjust';
         adjBtn.type = 'button';
-        adjBtn.textContent = '调整';
+      adjBtn.textContent = '在屋里调';
         adjBtn.addEventListener('click', function (e) {
           e.stopPropagation();
           e.preventDefault();
-          openEditor(slot);
+        adjustInRoom(slot);
         });
         cell.appendChild(adjBtn);
       }
@@ -550,7 +569,15 @@
    * 少了这一条, 用户把站立和走路一起传上去, 角色一走起来就会大 9%。
    */
   async function groupPlan(role, groupKey) {
-    var slots = groupSlots(role, groupKey);
+    return planForSlots(groupSlots(role, groupKey));
+  }
+
+  /**
+   * 算【任意一组格子】的统一内容高 (2026-12-14)。
+   *
+   * 以前只认系统分组 (move / action:xxx), 现在用户可以自己勾选任意几张当一组。
+   */
+  async function planForSlots(slots) {
     var idle = { sum: 0, n: 0, cap: Infinity };
     var walk = { sum: 0, n: 0, cap: Infinity };
     for (var i = 0; i < slots.length; i++) {
@@ -599,8 +626,17 @@
    * @returns {Promise<number>} 重画了几张
    */
   async function rerenderGroup(role, groupKey, sharedAdjust) {
-    var slots = groupSlots(role, groupKey);
-    var plan = await groupPlan(role, groupKey);
+    return rerenderSlots(groupSlots(role, groupKey), sharedAdjust);
+  }
+
+  /**
+   * 把【任意一组格子】按统一高度重画 (2026-12-14: 用户勾选的一组)。
+   * @param {Array} slots 要重画的格子
+   * @param {object} sharedAdjust 不给就各帧用自己存着的调整
+   * @returns {Promise<number>} 重画了几张
+   */
+  async function rerenderSlots(slots, sharedAdjust) {
+    var plan = await planForSlots(slots);
     var done = 0;
     for (var i = 0; i < slots.length; i++) {
       var s = slots[i];
@@ -640,6 +676,31 @@
       console.error('[room-char] 上传失败', error);
       toast(error.message || '上传失败', true);
     }
+  }
+
+  /** 勾/不勾这一张 (2026-12-14: 「哪些图算一组」由用户自己定)。 */
+  function togglePicked(path) {
+    if (!path) return;
+    if (S.picked.has(path)) S.picked.delete(path);
+    else S.picked.add(path);
+    render();
+  }
+
+  /** 当前页签这个角色里【被勾选】的格子 (按清单顺序)。 */
+  function pickedSlots(role) {
+    if (!role) return [];
+    return role.slots.filter(function (s) { return S.picked.has(s.path); });
+  }
+
+  /** 全选 / 清空 —— 当前页签这个角色的格子。 */
+  function pickAll(on) {
+    var role = roleOf(S.role);
+    if (!role) return;
+    role.slots.forEach(function (s) {
+      if (on) S.picked.add(s.path);
+      else S.picked.delete(s.path);
+    });
+    render();
   }
 
   function findSlot(path) {
@@ -825,6 +886,56 @@
   }
 
   /** 打开编辑器。 */
+  /**
+   * 「在屋里调」(2026-12-14): 把小屋拉出来, 在屋里【实际画面】上直接拖动/缩放角色。
+   *
+   * 【为什么不再在设置里盲调】
+   *   用户原话: 「在设置里缩放, 完了又看不到效果, 还要返回小屋去让AI坐沙发上去看看,
+   *              不对又去设置里盲猜, 好难啊, 能做成家庭影院里的那种吗?」
+   *   → 主路改成进小屋调; 小屋实在开不了才退回原来那套棋盘格编辑器。
+   *
+   * 【调的是【角色】不是【某一张图】】
+   *   一个角色几十张图, 每张单独存大小的话角色一走动就忽大忽小 ——
+   *   引擎那边按角色存一份 {scale, dx, dy}, 站着/坐着/躺着一起变。
+   */
+  async function adjustInRoom(slot) {
+    if (!slot) return;
+    var role = roleOfSlot(slot);
+    var roleId = role ? role.id : S.role;
+    // 动作图 (躺/坐/泡澡…): 把姿势名带上, 小屋那边好把他摆到那件家具上
+    var pose = null;
+    if (slot.group === 'action') {
+      pose = String(slot.groupKey || '').split(':')[1] || null;
+    }
+    var fn = global.gardenRoomCharAdjust;
+    if (typeof fn !== 'function') {
+      // 小屋那边没这个能力 → 退回棋盘格编辑器 (总比没有强)
+      openEditor(slot);
+      return;
+    }
+    var r = null;
+    try {
+      r = await fn({ role: roleId, path: slot.path, pose: pose, label: slot.label });
+    } catch (error) {
+      console.error('[room-char] 进小屋调整失败', error);
+      r = { ok: false, error: String((error && error.message) || error) };
+    }
+    if (r && r.ok && r.layout) {
+      try {
+        await Store.setRoleLayout(roleId, r.layout);
+      } catch (error) {
+        console.error('[room-char] 存调整结果失败', error);
+      }
+      toast('调好了 · ' + slot.label);
+    } else if (r && r.error === 'cancelled') {
+      toast('取消啦, 没改');
+    } else if (r && r.error === 'room_not_ready') {
+      toast('小屋没打开, 先手动进一次花园小屋', true);
+    } else {
+      toast('没能进小屋调整 (' + (r && r.error ? r.error : '?') + ')', true);
+    }
+  }
+
   async function openEditor(slot) {
     if (!slot) return;
     if (!canAdjust(slot)) {
@@ -1076,21 +1187,27 @@
   // ---------------------------------------------------------------- 统一大小
 
   /** 把当前角色所有组按【统一高度】重画一遍。 */
+  /**
+   * 把【勾选中的】几张按统一高度重画一遍 (2026-12-14)。
+   *
+   * 【为什么不再"一键全改"】
+   *   用户原话: 「不小心图上传完了再点统一大小, 会所有图全部统一」
+   *   而且「走路帧和躺床图一样大小」本来就不对 —— 现在由用户勾选决定谁跟谁一组。
+   */
   async function handleUnify() {
     var role = roleOf(S.role);
     if (!role) return;
-    var keys = [];
-    role.slots.forEach(function (s) {
-      if (keys.indexOf(s.groupKey) < 0) keys.push(s.groupKey);
-    });
+    var slots = pickedSlots(role).filter(function (s) { return canAdjust(s); });
+    if (!slots.length) {
+      toast('先勾几张要统一的图 (走路帧和躺床图不该一样大)', true);
+      return;
+    }
     var total = 0;
     try {
-      for (var i = 0; i < keys.length; i++) {
-        total += await rerenderGroup(role, keys[i]);
-      }
+      total = await rerenderSlots(slots);
       S.custom = await Store.listFramePaths();
       render();
-      toast(total ? ('已把 ' + total + ' 张统一成一样大') : '这个角色还没有上传过图', !total);
+      toast('已把勾选的 ' + total + ' 张统一成一样大');
     } catch (error) {
       console.error('[room-char] 统一大小失败', error);
       toast(error.message || '统一失败', true);
@@ -1220,6 +1337,17 @@
       unifyBtn.addEventListener('click', handleUnify);
     }
     var resetBtn = el('room-char-reset-btn');
+    // 2026-12-14: 「全选」/「清空」—— 勾选这一组的时候用得上
+    var pickAllBtn = el('room-char-pick-all-btn');
+    if (pickAllBtn && !pickAllBtn._bound) {
+      pickAllBtn._bound = true;
+      pickAllBtn.addEventListener('click', function () { pickAll(true); });
+    }
+    var pickNoneBtn = el('room-char-pick-none-btn');
+    if (pickNoneBtn && !pickNoneBtn._bound) {
+      pickNoneBtn._bound = true;
+      pickNoneBtn.addEventListener('click', function () { pickAll(false); });
+    }
     if (resetBtn && !resetBtn._bound) {
       resetBtn._bound = true;
       resetBtn.addEventListener('click', handleReset);

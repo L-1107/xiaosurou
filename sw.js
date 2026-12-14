@@ -3689,7 +3689,30 @@
 //     RoomScene.js 都在预缓存清单里。
 //   ?v= bump: room-pet-proactive.js 0.2.5→0.2.6、pet-speech.js 0.1.3→0.1.4、
 //     RoomScene.js pose72→pose73。
-const CACHE_VERSION = 'v0.2.228.0';
+// 2026-12-14 v0.2.229.0 —— 「我的人物」: 在小屋实际画面上调大小 + 统一大小改成只动勾选的
+//   用户原话:「还有一个问题, 那个图片上传调整大小, 我本来以为的是, 在哪个图片下方点击调整,
+//     就像家庭影院那样, 去小屋实际画面上去调整, 让那张图片显示, 然后用户可以手指移动缩放,
+//     合适了点保存, 结果现在是在设置里缩放, 完了又看不到效果... 还有, 那个一组统一大小的,
+//     最好能选择哪些图是一组的, 不可能走路帧和躺床图一样大小啊。不小心图上传完了再点
+//     统一大小, 会所有图全部统一」
+//   · ①【在屋里调】: 每格上那个按钮改名「在屋里调」→ 把小屋拉出来 → 角色摆出来 →
+//     手指拖动/双指捏合 → 点【完成】。交互抄家庭影院 (单指拖 + 双指捏合, touch/pointer 双路)。
+//     - 调的是【角色】级 {scale, dx, dy} (站着/走着/坐着/躺着一起变, 免得走动忽大忽小)
+//     - 存 IndexedDB RoomCharacterDB/meta, id = "layout:<角色>" → 下次进小屋自动套上
+//     - 引擎: setActorPosition 统一落位 (逻辑位置 + 偏移), baseDisplay / 坐姿 scale 乘上倍数
+//     - 动作图 (躺/坐/泡澡) 会直接摆到能做的家具上 (躺着调大小才准)
+//     - 取消 / 还原 / 调完提示条留一句「调好了 · 150%」
+//   · ②【统一大小】→「统一选中的」: 每格加「选」按钮 (勾上描一圈) + 工具栏「全选」「清空」;
+//     一个都没勾点统一 → 提示「先勾几张」, 什么都不动 (不会再误伤全部)。
+//   · ③ groupPlan / rerenderGroup 改成能算【任意一组格子】 (planForSlots / rerenderSlots)。
+//   · ④ 小屋 store: overrideFrames 记 blob URL → 原始路径 (pathMap), 读 layout。
+//   ⚠️ CACHE_VERSION 必须 bump: room-character-*.js / room-host.js / RoomScene.js /
+//     embed-bridge.js / main.js / room.css 都在预缓存清单里。
+//   ?v= bump: room-character-ui.js 0.2.7→0.2.8、room-character-store.js 0.1.5→0.1.6、
+//     room-host.js 0.4.2→0.4.3、room-character.css 0.1.1→0.1.2、
+//     embed-bridge.js 0.5.2→0.5.3、sandbox store 0.2.2→0.2.3、
+//     main.js pose75→pose76、RoomScene.js pose73→pose74、room.css pose10→pose11。
+const CACHE_VERSION = 'v0.2.229.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

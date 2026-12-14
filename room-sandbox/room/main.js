@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose73";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose74";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store7";
 
 const Phaser = globalThis.Phaser;
@@ -606,6 +606,46 @@ async function startRoom() {
    * 【为什么用 jpeg】
    *   png 体积大 5~10 倍; jpeg 0.55 肉眼看不出差别, 但体积小一个量级。
    */
+  /**
+   * 「在屋里调」(2026-12-14): 宿主让小屋把某个角色摆出来, 等用户调完。
+   *
+   * 【为什么在这儿等】
+   *   调整是【人机交互】—— 用户要拖半天, 所以不能立刻回包,
+   *   得等他点【完成】/【取消】。场景那边调完会派一个 room:char-adjust-done 事件。
+   */
+  globalThis.__roomCharAdjust = function (cmd) {
+    var scene = globalThis.__roomScene;
+    if (!scene || typeof scene.charAdjustStart !== 'function') {
+      return Promise.resolve({ ok: false, error: 'room_scene_not_ready' });
+    }
+    return new Promise(function (resolve) {
+      var settled = false;
+      function onDone(event) {
+        var detail = (event && event.detail) || {};
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('room:char-adjust-done', onDone);
+        if (!detail.commit) {
+          resolve({ ok: false, error: 'cancelled' });
+          return;
+        }
+        resolve({ ok: true, layout: detail.layout || null });
+      }
+      window.addEventListener('room:char-adjust-done', onDone);
+      var started = scene.charAdjustStart({
+        role: cmd && cmd.role,
+        path: cmd && cmd.path,
+        pose: cmd && cmd.pose,
+        label: cmd && cmd.label,
+      });
+      if (!started || started.ok !== true) {
+        settled = true;
+        window.removeEventListener('room:char-adjust-done', onDone);
+        resolve({ ok: false, error: (started && started.error) || 'char_adjust_failed' });
+      }
+    });
+  };
+
   globalThis.__roomCaptureFrame = function (options) {
     var opts = options || {};
     var maxSize = Number(opts.maxSize) > 0 ? Number(opts.maxSize) : 512;

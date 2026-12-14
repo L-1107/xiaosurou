@@ -1695,7 +1695,73 @@
 
   /** 场景签名 (画面变了没) —— 给主聊天判断要不要再发一张图。 */
   global.gardenRoomSceneSignature = function () {
+
     return cachedSceneSignature;
+  };
+  /**
+   * 等小屋就绪 (2026-12-14: 「在屋里调」得先把小屋拉出来)。
+   */
+  function waitRoomReady(timeoutMs) {
+    if (ready) return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () { cleanup(); resolve(false); }, timeoutMs || 25000);
+      function onMessage(event) {
+        if (d_isForeign(event, frame)) return;
+        if ((event.data || {}).type !== 'room:ready') return;
+        cleanup();
+        resolve(true);
+      }
+      function cleanup() {
+        clearTimeout(timer);
+        global.removeEventListener('message', onMessage);
+      }
+      global.addEventListener('message', onMessage);
+    });
+  }
+
+  /**
+   * 「在屋里调」(2026-12-14)。
+   *
+   * 【为什么走这里】
+   *   用户原话: 「在设置里缩放, 完了又看不到效果, 还要返回小屋去让AI坐沙发上去看看,
+   *              不对又去设置里盲猜, 好难啊, 能做成家庭影院里的那种吗?」
+   *   → 把小屋拉出来, 让用户在里面【实际画面】上直接拖动/捏合角色, 调完点【完成】。
+   *
+   * 【等很久是正常的】
+   *   用户可能要拖半天才点完成 —— 所以超时给得很长 (30 分钟)。
+   *
+   * @param {{role:string, path:string, pose?:string|null, label?:string}} req
+   * @returns {Promise<{ok:boolean, error?:string, layout?:object}>}
+   */
+  global.gardenRoomCharAdjust = async function (req) {
+    if (!frame) {
+      everOpened = true;
+      createFrame();
+    }
+    var ok = await waitRoomReady(30000);
+    if (!ok) return { ok: false, error: 'room_not_ready' };
+    showGardenRoom();
+    var r = await requestCommand({
+      kind: 'charAdjust',
+      role: req && req.role,
+      path: req && req.path,
+      pose: (req && req.pose) || null,
+      label: (req && req.label) || '',
+    }, 30 * 60 * 1000);
+    // ⚠️ requestCommand 外面那层是 { ok, state }, 真正结果在 state 里
+    //   (embed-bridge 的 runCommand 统一包了一层)。这里拆开, 调用方只看一层。
+    if (r && r.ok && r.state && typeof r.state === 'object') r = r.state;
+    if (!r || !r.ok || !r.layout) return r || { ok: false, error: 'char_adjust_failed' };
+    // 调好的结果直接落库 (调用方不用记得存) —— 下次进小屋自动套上。
+    try {
+      var store = global.RoomCharacterStore;
+      if (store && typeof store.setRoleLayout === 'function') {
+        await store.setRoleLayout(req && req.role, r.layout);
+      }
+    } catch (error) {
+      console.warn('[room-host] 存调整结果失败', error);
+    }
+    return r;
   };
 
   /** 「给 AI 看画面」开关 + 帧策略 (给主聊天那边读)。 */

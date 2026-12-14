@@ -343,6 +343,10 @@ export class RoomScene extends Phaser.Scene {
     this.furnitureSlotOccupancy = new Map();
     this.furnitureManifest = null;
     this.characterPack = null;
+    // 2026-12-14: 用户在「我的人物」页调的大小/位置 (从 IndexedDB 读出来)。
+    this.characterLayouts = {};
+    this.characterTextureKeyByPath = {};
+    this.charAdjust = null;
     this.actionPack = null;
     this.roomBundle = null;
     this.currentRoomId = null;
@@ -602,6 +606,9 @@ export class RoomScene extends Phaser.Scene {
     console.log("[hideFurniture] search=", globalThis.location?.search,
       "requested=", this.hideFurnitureRequested);
     this.createPlaceholderTileset();
+    // 2026-12-14: 用户调过的大小/位置 —— 小屋启动时从 IndexedDB 读出来套上。
+    this.characterLayouts = { ...(globalThis.__roomCharacterLayouts || {}) };
+    this.buildCharacterTexturePathMap();
     this.configureCharacterTextures();
     this.configureFurnitureTextures();
     this.configureDuoActionTextures();
@@ -650,10 +657,23 @@ export class RoomScene extends Phaser.Scene {
     this.cameraBaseZoom = this.cameraBaseZoomFor(this.scale.width, this.scale.height);
     this.cameras.main.setZoom(this.cameraBaseZoom * INITIAL_CAMERA_ZOOM_RATIO);
 
-    this.input.on("pointerdown", (pointer) => this.beginCameraGesture(pointer));
-    this.input.on("pointermove", (pointer) => this.updateCameraGesture(pointer));
-    this.input.on("pointerup", (pointer) => this.endCameraGesture(pointer));
-    this.input.on("pointerupoutside", (pointer) => this.endCameraGesture(pointer, true));
+    // 2026-12-14: 调整模式下手指是给【角色】用的, 相机别动。
+    this.input.on("pointerdown", (pointer) => {
+      if (this.charAdjust) { this.charAdjustPointerDown(pointer); return; }
+      this.beginCameraGesture(pointer);
+    });
+    this.input.on("pointermove", (pointer) => {
+      if (this.charAdjust) { this.charAdjustPointerMove(pointer); return; }
+      this.updateCameraGesture(pointer);
+    });
+    this.input.on("pointerup", (pointer) => {
+      if (this.charAdjust) { this.charAdjustPointerUp(pointer); return; }
+      this.endCameraGesture(pointer);
+    });
+    this.input.on("pointerupoutside", (pointer) => {
+      if (this.charAdjust) { this.charAdjustPointerUp(pointer); return; }
+      this.endCameraGesture(pointer, true);
+    });
     this.input.on("wheel", (pointer, _objects, _deltaX, deltaY) => {
       this.handleCameraWheel(pointer, deltaY);
     });
@@ -1190,15 +1210,356 @@ export class RoomScene extends Phaser.Scene {
     return { roomId, switched: true };
   }
 
+  /**
+   * 用户在「我的人物」页调的大小/位置 (2026-12-14)。
+   *
+   * 存在 IndexedDB (RoomCharacterDB/meta, id = "layout:<role>") —— 小屋启动时读出来。
+   *   scale = 显示大小倍数 (1 = 原样)
+   *   dx/dy = 屋里位置偏移 (世界像素)
+   */
+  roleLayout(roleId) {
+    const layout = this.characterLayouts?.[roleId];
+    if (!layout) return { scale: 1, dx: 0, dy: 0 };
+    return {
+      scale: Number(layout.scale) || 1,
+      dx: Number(layout.dx) || 0,
+      dy: Number(layout.dy) || 0,
+    };
+  }
+
+  /** 角色在屋里的【显示位置】= 逻辑位置 + 用户调的偏移。 */
+  setActorPosition(actor, x, y) {
+    const layout = this.roleLayout(actor.state.id);
+    actor.sprite.setPosition(x + layout.dx, y + layout.dy);
+  }
+
+  /**
+   * 贴图路径 → 贴图 key 的表 (2026-12-14)。
+   *
+   * ⚠️ 小屋启动时角色包里的路径已经被换成 blob: URL (用户上传的图),
+   *    所以这里记的是【blob URL → key】; 宿主给的是【原始路径】,
+   *    要靠 RoomCharacterStore.pathMap() 反查回 blob URL。
+   */
+  buildCharacterTexturePathMap() {
+    const map = {};
+    for (const [id, role] of Object.entries(this.characterPack.roles || {})) {
+      for (const [outfitId, outfit] of Object.entries(role.outfits || {})) {
+        for (const direction of DIRECTIONS) {
+          const idlePath = this.characterFramePath(outfit, "idle", direction);
+          if (idlePath) map[idlePath] = this.characterTextureKey(id, direction, "idle", outfitId);
+          for (const frame of this.walkFrameKeysOf(outfit, direction)) {
+            const walkPath = this.characterFramePath(outfit, "walk", direction, frame);
+            if (walkPath) map[walkPath] = this.characterTextureKey(id, direction, frame, outfitId);
+          }
+        }
+        const actions = outfit.frames?.actions || {};
+        for (const [pose, value] of Object.entries(actions)) {
+          if (typeof value !== "string") continue;
+          map[value] = this.characterActionTextureKey(id, pose, null, outfitId);
+        }
+      }
+    }
+    this.characterTextureKeyByPath = map;
+  }
+
+  // ---------------------------------------------------------------- 调整模式 (2026-12-14)
+  //
+  // 【干什么】
+  //   用户在「我的人物」页点某张图的【在屋里调】→ 这里把那个角色【摆出来】,
+  //   用户用手指在【屋里实际画面】上拖动 / 捏合 → 调完点【完成】。
+  //   交互抄家庭影院 (modules/cinema-room.js): 单指拖动 + 双指捏合。
+  //
+  // 【为什么调的是【角色】不是【某一张图】】
+  //   一个角色有几十张图 (站立 4 + 走路 12 + 各个动作), 每张单独调大小的话,
+  //   角色一走动就忽大忽小 —— 所以按【角色】存一份 {scale, dx, dy}, 一起变。
+  //
+  // 【存哪】
+  //   调好的结果回给宿主 → 宿主写进 IndexedDB (RoomCharacterDB/meta, id="layout:<role>")
+  //   → 下次进小屋自动套上。
+
+  /** 宿主给的原始路径 → 小屋里的贴图 key (贴图已换成 blob URL, 要反查)。 */
+  textureKeyForOriginalPath(originalPath) {
+    const store = globalThis.RoomCharacterStore;
+    const map = store && typeof store.pathMap === "function" ? store.pathMap() : {};
+    for (const blobUrl of Object.keys(map)) {
+      if (map[blobUrl] !== originalPath) continue;
+      return this.characterTextureKeyByPath?.[blobUrl] || null;
+    }
+    return null;
+  }
+
+  /**
+   * 把角色直接摆到【能做这个姿势】的家具上 (不用走过去, 免得等半天)。
+   *
+   *   躺着就该躺在床上 —— 站着调大小跟躺着调大小不是一回事
+   *   (用户原话: 「去小屋实际画面上去调整, 让那张图片显示」)。
+   */
+  charAdjustPlaceOnFurniture(actor, pose) {
+    for (const entry of this.furniture.values()) {
+      const interactions = entry.state.interactions || [];
+      for (const interaction of interactions) {
+        const definition = ACTION_POSES[interaction];
+        if (!definition || definition.pose !== pose) continue;
+        if (!this.actorSupportsInteraction(actor, entry, interaction)) continue;
+        const slot = this.selectInteractionSlot(entry, interaction, actor, null);
+        if (!slot) continue;
+        this.executeFurnitureAction(
+          actor,
+          { furnitureId: entry.state.id, interaction, slot },
+          { publish: false, notice: false },
+        );
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 开始调整。
+   * @param {{role:string, path:string, pose:string|null, label:string}} req
+   * @returns {{ok:boolean, error?:string}}
+   */
+  charAdjustStart(req) {
+    const actor = this.actors.get(req.role);
+    if (!actor) return { ok: false, error: "no_actor" };
+    if (this.charAdjust) this.charAdjustStop(false);
+
+    const key = this.textureKeyForOriginalPath(req.path);
+    let placed = false;
+    if (req.pose) placed = this.charAdjustPlaceOnFurniture(actor, req.pose);
+    if (!placed && key) {
+      actor.sprite.setTexture(key);
+      actor.sprite.setVisible(true);
+    }
+    // 停住他 —— 不然他一边走一边被拖
+    actor.path = [];
+    actor.sprite.setVelocity(0, 0);
+
+    this.charAdjust = {
+      role: req.role,
+      actor,
+      label: req.label || "",
+      base: {
+        scaleX: actor.sprite.scaleX,
+        scaleY: actor.sprite.scaleY,
+        x: actor.sprite.x,
+        y: actor.sprite.y,
+      },
+      prev: {
+        hadAction: !!actor.activeFurnitureAction,
+        position: { ...actor.state.position },
+      },
+      scale: 1,
+      dx: 0,
+      dy: 0,
+      pointers: new Map(),
+    };
+    this.showCharAdjustBar(req.label || "");
+    return { ok: true, label: req.label || "" };
+  }
+
+  /** 调整中的手势: 单指拖动 = 移动; 双指捏合 = 缩放 (抄影院那套)。 */
+  charAdjustPointerDown(pointer) {
+    const adjust = this.charAdjust;
+    if (!adjust) return;
+    const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    adjust.pointers.set(pointer.id, { x: world.x, y: world.y });
+    if (adjust.pointers.size === 2) {
+      const [a, b] = Array.from(adjust.pointers.values());
+      adjust.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      adjust.pinchScale = adjust.scale;
+    }
+  }
+
+  charAdjustPointerMove(pointer) {
+    const adjust = this.charAdjust;
+    if (!adjust || !adjust.pointers.has(pointer.id)) return;
+    // ⚠️ 用世界坐标算位移 —— 相机缩放变了也不会飘。
+    const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const previous = adjust.pointers.get(pointer.id);
+    adjust.pointers.set(pointer.id, { x: world.x, y: world.y });
+    if (adjust.pointers.size >= 2) {
+      const [a, b] = Array.from(adjust.pointers.values());
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (adjust.pinchDist > 8 && dist > 0) {
+        this.charAdjustSetScale(adjust.pinchScale * (dist / adjust.pinchDist));
+      }
+      return;
+    }
+    this.charAdjustSetOffset(
+      adjust.dx + (world.x - previous.x),
+      adjust.dy + (world.y - previous.y),
+    );
+  }
+
+  charAdjustPointerUp(pointer) {
+    const adjust = this.charAdjust;
+    if (!adjust) return;
+    adjust.pointers.delete(pointer.id);
+  }
+
+  /** 缩放 (相对进入调整模式时的样子)。 */
+  charAdjustSetScale(scale) {
+    const adjust = this.charAdjust;
+    if (!adjust) return;
+    adjust.scale = Math.min(3, Math.max(0.3, scale));
+    adjust.actor.sprite.setScale(
+      adjust.base.scaleX * adjust.scale,
+      adjust.base.scaleY * adjust.scale,
+    );
+    this.updateCharAdjustBar();
+  }
+
+  /** 移动 (世界像素)。 */
+  charAdjustSetOffset(dx, dy) {
+    const adjust = this.charAdjust;
+    if (!adjust) return;
+    adjust.dx = dx;
+    adjust.dy = dy;
+    adjust.actor.sprite.setPosition(adjust.base.x + dx, adjust.base.y + dy);
+  }
+
+  /**
+   * 结束调整。
+   * @param {boolean} commit true = 保留调好的结果
+   * @returns {{scale:number, dx:number, dy:number}|null} 调好的结果
+   */
+  charAdjustStop(commit) {
+    const adjust = this.charAdjust;
+    if (!adjust) return null;
+    this.charAdjust = null;
+    const actor = adjust.actor;
+    const layout = this.roleLayout(adjust.role);
+    let result = null;
+    if (commit) {
+      result = {
+        scale: layout.scale * adjust.scale,
+        dx: layout.dx + adjust.dx,
+        dy: layout.dy + adjust.dy,
+      };
+      this.characterLayouts[adjust.role] = result;
+      // baseDisplay 里已经含了旧的 layout.scale → 按比例换算成新的
+      const ratio = result.scale / (layout.scale || 1);
+      if (actor.baseDisplay) {
+        actor.baseDisplay = {
+          width: actor.baseDisplay.width * ratio,
+          height: actor.baseDisplay.height * ratio,
+        };
+      }
+      actor.sprite.setScale(actor.sprite.scaleX * ratio, actor.sprite.scaleY * ratio);
+    }
+    // 预览用的姿势/贴图要还原 (躺着调完还是躺着会骗 AI「他在睡觉」)
+    if (adjust.prev.hadAction) {
+      this.releaseActorSlot(actor);
+      delete actor.actionDepth;
+      actor.activeFurnitureAction = null;
+    }
+    actor.state.action = "idle";
+    actor.state.active_furniture_id = null;
+    actor.state.interaction = null;
+    actor.state.slot_id = null;
+    this.clearActorActionVisual(actor);
+    this.setActorTexture(
+      actor,
+      this.characterTextureKey(actor.state.id, actor.state.direction, "idle"),
+      false,
+    );
+    const center = this.tileCenter(adjust.prev.position);
+    this.setActorPosition(actor, center.x, center.y);
+    actor.state.position = { ...adjust.prev.position };
+    this.hideCharAdjustBar();
+    return result;
+  }
+
+  /** 调整模式的提示条 (完成 / 取消 / 还原)。 */
+  showCharAdjustBar(label) {
+    const host = document.body;   // fixed 定位, 挂在 body 上最稳
+    let bar = document.getElementById("room-char-adjust-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "room-char-adjust-bar";
+      bar.className = "room-char-adjust-bar";
+      bar.innerHTML =
+        '<div class="room-char-adjust-hint" id="room-char-adjust-hint"></div>' +
+        '<div class="room-char-adjust-actions">' +
+        '  <button type="button" class="room-char-adjust-btn" data-act="reset">还原</button>' +
+        '  <button type="button" class="room-char-adjust-btn" data-act="cancel">取消</button>' +
+        '  <button type="button" class="room-char-adjust-btn primary" data-act="save">完成</button>' +
+        '</div>';
+      host.appendChild(bar);
+      bar.addEventListener("click", (event) => {
+        const button = event.target?.closest?.("[data-act]");
+        if (!button) return;
+        const act = button.getAttribute("data-act");
+        if (act === "save") this.charAdjustFinish(true);
+        else if (act === "cancel") this.charAdjustFinish(false);
+        else if (act === "reset") this.charAdjustReset();
+      });
+    }
+    bar.dataset.label = label || "";
+    bar.hidden = false;
+    this.updateCharAdjustBar();
+  }
+
+  updateCharAdjustBar() {
+    const adjust = this.charAdjust;
+    const hint = document.getElementById("room-char-adjust-hint");
+    if (!hint) return;
+    const label = adjust?.label || "";
+    hint.textContent = adjust
+      ? (label + " · 拖动移动 · 双指捏合缩放 · " + Math.round(adjust.scale * 100) + "%")
+      : "";
+  }
+
+  hideCharAdjustBar() {
+    const bar = document.getElementById("room-char-adjust-bar");
+    if (bar) bar.hidden = true;
+  }
+
+  /** 还原: 回到进入调整模式时的样子。 */
+  charAdjustReset() {
+    const adjust = this.charAdjust;
+    if (!adjust) return;
+    adjust.scale = 1;
+    adjust.dx = 0;
+    adjust.dy = 0;
+    adjust.actor.sprite.setScale(adjust.base.scaleX, adjust.base.scaleY);
+    adjust.actor.sprite.setPosition(adjust.base.x, adjust.base.y);
+    this.updateCharAdjustBar();
+  }
+
+  /** 完成/取消 → 通知宿主 (main.js 那边 resolve 那个 promise)。 */
+  charAdjustFinish(commit) {
+    const result = this.charAdjustStop(commit);
+    // 2026-12-14: 调完在提示条上留一句「调好了」, 再自己消失 ——
+    //   此时小屋盖在设置页上面, 宿主那个 toast 用户根本看不见。
+    if (commit) {
+      const bar = document.getElementById("room-char-adjust-bar");
+      const hint = document.getElementById("room-char-adjust-hint");
+      if (bar && hint) {
+        hint.textContent = "调好了 · " + Math.round((result && result.scale ? result.scale : 1) * 100) + "%";
+        bar.hidden = false;
+        setTimeout(() => { if (!this.charAdjust) bar.hidden = true; }, 1600);
+      }
+    }
+    try {
+      globalThis.dispatchEvent(new CustomEvent("room:char-adjust-done", {
+        detail: { commit: !!commit, layout: result },
+      }));
+    } catch (e) { /* noop */ }
+  }
+
   createActor(state) {
     const style = this.characterPack.roles[state.id];
     if (!style) throw new Error(`Unknown Room character: ${state.id}`);
 
+    // 2026-12-14: 用户调的大小/位置
+    const layout = this.roleLayout(state.id);
     const start = this.tileCenter(state.position);
     state.clothes = this.characterClothes(state);
     const sprite = this.physics.add.sprite(
-      start.x,
-      start.y,
+      start.x + layout.dx,
+      start.y + layout.dy,
       this.characterTextureKey(state.id, state.direction, "idle", state.clothes),
     );
     sprite.setOrigin(0.5, 1);
@@ -1207,14 +1568,16 @@ export class RoomScene extends Phaser.Scene {
     // clearActorActionVisual (动作结束恢复) 都以 baseDisplay 为准, 改基准它们自动跟随。
     // 坐姿不走这里: placeActorAtFurnitureAction 用 slot.scale 直接 setScale, 与本系数无关。
     const roomScale = ROOM_CHARACTER_SCALE[this.currentRoomId]?.[state.id] ?? 1;
+    // 2026-12-14: 用户调的大小乘在这里 —— 站着/走着/坐着/躺着一起变,
+    //   免得角色一动起来就忽大忽小。
     sprite.setDisplaySize(
-      style.displaySize[0] * roomScale,
-      style.displaySize[1] * roomScale,
+      style.displaySize[0] * roomScale * layout.scale,
+      style.displaySize[1] * roomScale * layout.scale,
     );
     // 记下基准体型, 走路帧要用它算补偿后的显示尺寸
     const baseDisplay = {
-      width: style.displaySize[0] * roomScale,
-      height: style.displaySize[1] * roomScale,
+      width: style.displaySize[0] * roomScale * layout.scale,
+      height: style.displaySize[1] * roomScale * layout.scale,
     };
     sprite.setCollideWorldBounds(true);
     const unscaledFootWidth = CHARACTER_FOOT_WIDTH / Math.abs(sprite.scaleX);
@@ -1597,14 +1960,17 @@ export class RoomScene extends Phaser.Scene {
 
     const nextTile = actor.path[0];
     const target = this.tileCenter(nextTile);
-    const dx = target.x - actor.sprite.x;
-    const dy = target.y - actor.sprite.y;
+    // ⚠️ 2026-12-14: 减去用户调的偏移 —— sprite 的位置 = 逻辑位置 + 偏移,
+    //   不减的话角色会朝着偏掉的方向走。
+    const layout = this.roleLayout(actor.state.id);
+    const dx = target.x - (actor.sprite.x - layout.dx);
+    const dy = target.y - (actor.sprite.y - layout.dy);
     const distance = Math.hypot(dx, dy);
     const arrivalDistance = actor.walkSpeed * WALK_SPEED * (delta / 1000) + 0.5;
 
     if (distance <= arrivalDistance) {
       actor.sprite.setVelocity(0, 0);
-      actor.sprite.setPosition(target.x, target.y);
+      this.setActorPosition(actor, target.x, target.y);
       actor.state.position = { x: nextTile.x, y: nextTile.y };
       actor.path.shift();
       this.publishState();
@@ -1653,6 +2019,8 @@ export class RoomScene extends Phaser.Scene {
   }
 
   beginCameraGesture(pointer) {
+    // 2026-12-14: 调整模式下相机别动 —— 手指是给角色用的。
+    if (this.charAdjust) return;
     if (this.buildMode) return;
     this.cameraPointers.set(pointer.id, {
       startX: pointer.x,
@@ -1673,6 +2041,7 @@ export class RoomScene extends Phaser.Scene {
   }
 
   updateCameraGesture(pointer) {
+    if (this.charAdjust) return;
     if (this.buildMode || !this.cameraPointers.has(pointer.id)) return;
     const tracked = this.cameraPointers.get(pointer.id);
     const previousX = tracked.x;
@@ -1972,7 +2341,7 @@ export class RoomScene extends Phaser.Scene {
 
     if (nextPath.length === 1) {
       const currentCenter = this.tileCenter(current);
-      actor.sprite.setPosition(currentCenter.x, currentCenter.y);
+      this.setActorPosition(actor, currentCenter.x, currentCenter.y);
       actor.state.position = { x: current.x, y: current.y };
       this.finishMovement(actor);
       return true;
@@ -3009,7 +3378,7 @@ export class RoomScene extends Phaser.Scene {
     this.releaseActorSlot(actor);
     delete actor.actionDepth;
     const foot = this.tileCenter(actor.state.position);
-    actor.sprite.setPosition(foot.x, foot.y);
+    this.setActorPosition(actor, foot.x, foot.y);
     actor.state.action = "idle";
     // 纯前端化 (2026-12-06): 动作结束 -> 清掉「正坐在哪件家具上」。
     // 本地仓库靠这三个字段在刷新后还原坐姿, 不清就会一直挂着旧家具。
@@ -3143,7 +3512,9 @@ export class RoomScene extends Phaser.Scene {
     const active = actor.activeFurnitureAction;
     let definition = ACTION_POSES[active?.interaction];
     if (!active || !definition) return false;
-    const scale = Number(active.scale) || Number(entry.state.actionScale) || 1;
+    // 2026-12-14: 用户调的大小乘在这里 (坐着/躺着也一起变大变小)。
+    const scale = (Number(active.scale) || Number(entry.state.actionScale) || 1)
+      * this.roleLayout(actor.state.id).scale;
     // 🔴 2026-10-12 用户指出: 坐在地上和坐在有高度的家具上不是同一个姿势。
     // 贴在地板层 (地毯) 上时人是直接坐地上的, 用 sit 会看起来像悬在半空的椅子姿势。
     // 判定沿用 showFurnitureActions 里那套 (layer.role === "floor"), 两处必须一致。
@@ -3170,12 +3541,13 @@ export class RoomScene extends Phaser.Scene {
       // 「原图尺寸」姿势: 贴图按【原始像素】画, 不套 canvases/anchors 约定。
       // 锚点 = 图片底边中点 (角色脚下), 因为 sprite 的 origin 是 (0.5, 1)。
       // 素材以后是用户上传的原图, 尺寸/比例每次都不同, 所以位置和大小全靠摆位工具拖。
-      actor.sprite.setPosition(target.x, target.y);
+      this.setActorPosition(actor, target.x, target.y);
     } else {
       // 老约定: 仓库里按 character-pack 规格切好的统一画布 (192x280 等) + 固定锚点。
       const canvas = this.characterPack.canvases[definition.canvas].size;
       const anchor = this.characterPack.anchors[definition.anchor];
-      actor.sprite.setPosition(
+      this.setActorPosition(
+        actor,
         target.x + (canvas[0] / 2 - anchor.x) * scale,
         target.y + (canvas[1] - anchor.y) * scale,
       );
@@ -3277,9 +3649,14 @@ export class RoomScene extends Phaser.Scene {
     actor.sprite.setVelocity(0, 0);
     if (actor.state.action === "idle" || actor.state.action === "walking") {
       // 站着或走着: 位置归到当前所在的格 (可能停在两格中间)。
-      const tile = this.map.worldToTileXY(actor.sprite.x, actor.sprite.y, true);
+      const layout = this.roleLayout(actor.state.id);
+      const tile = this.map.worldToTileXY(
+        actor.sprite.x - layout.dx,
+        actor.sprite.y - layout.dy,
+        true,
+      );
       const center = this.tileCenter(tile);
-      actor.sprite.setPosition(center.x, center.y);
+      this.setActorPosition(actor, center.x, center.y);
       actor.state.position = { x: tile.x, y: tile.y };
       actor.state.action = "idle";
     } else {
@@ -4203,7 +4580,7 @@ export class RoomScene extends Phaser.Scene {
       actor.state.position = { ...remote.position };
       actor.state.direction = remote.direction ?? actor.state.direction;
       const center = this.tileCenter(actor.state.position);
-      actor.sprite.setPosition(center.x, center.y);
+      this.setActorPosition(actor, center.x, center.y);
       const pending = movement.pending;
       actor.pendingInteraction = null;
       if (pending?.kind === "use") {
@@ -4294,7 +4671,7 @@ export class RoomScene extends Phaser.Scene {
     actor.state.position = { ...remote.position };
     actor.state.direction = remote.direction ?? actor.state.direction;
     const center = this.tileCenter(actor.state.position);
-    actor.sprite.setPosition(center.x, center.y);
+    this.setActorPosition(actor, center.x, center.y);
     // 阶段 9 (2026-09-23): enter 分支检测已搬到 main 分支 (movement?.target 为真时也覆盖 enter),
     // 这里不再重复 switchRoom。
     const serviceFurnitureId = remote.active_furniture_id;

@@ -801,6 +801,47 @@
       .then(function () { return record; });
   }
 
+  // ---------------------------------------------------------------- 角色级 layout (2026-12-14)
+  //
+  // 【这是什么】
+  //   用户在「我的人物」页点【在屋里调】→ 在小屋实际画面上把角色拖大/拖小/挪位置,
+  //   调好的 {scale, dx, dy} 存这里。
+  //
+  // 【为什么按【角色】存, 不按图片】
+  //   一个角色有几十张图 (站立 4 + 走路 12 + 各个动作), 每张单独存大小的话,
+  //   角色一走动就忽大忽小 —— 按角色存一份, 站着/坐着/躺着一起变。
+  //
+  // 【存在哪】
+  //   跟角色名放同一个库 (RoomCharacterDB/meta), 只是 id 换成 "layout:<角色>"。
+  //   小屋启动时读出来直接套上 (见 room-sandbox/room/room-character-store.js)。
+  var LAYOUT_PREFIX = 'layout:';
+
+  /** 这个角色调过的大小/位置 (没调过 = 原样)。 */
+  async function getRoleLayout(roleId) {
+    var rec = await tx(STORE_META, 'readonly', function (os) { return os.get(LAYOUT_PREFIX + roleId); });
+    var l = rec && rec.layout;
+    return {
+      scale: (l && Number(l.scale)) || 1,
+      dx: (l && Number(l.dx)) || 0,
+      dy: (l && Number(l.dy)) || 0,
+    };
+  }
+
+  /** 存这个角色调过的大小/位置。 */
+  async function setRoleLayout(roleId, layout) {
+    var record = {
+      id: LAYOUT_PREFIX + roleId,
+      layout: {
+        scale: (layout && Number(layout.scale)) || 1,
+        dx: (layout && Number(layout.dx)) || 0,
+        dy: (layout && Number(layout.dy)) || 0,
+      },
+      updatedAt: Date.now(),
+    };
+    await tx(STORE_META, 'readwrite', function (os) { os.put(record); });
+    return record.layout;
+  }
+
   global.RoomCharacterStore = {
     DB_NAME: DB_NAME,
     DB_VERSION: DB_VERSION,
@@ -820,6 +861,9 @@
     getFrame: getFrame,
     getIdentity: getIdentity,
     setIdentity: setIdentity,
+    // 2026-12-14: 角色级 layout (在屋里调好的大小/位置)
+    getRoleLayout: getRoleLayout,
+    setRoleLayout: setRoleLayout,
     // ---- 2026-12-14: 上传后可自己缩放移动 ----
     SRC_DB_NAME: SRC_DB_NAME,
     SRC_DB_VERSION: SRC_DB_VERSION,

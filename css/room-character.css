@@ -268,6 +268,32 @@
   color: var(--text-secondary, #888);
 }
 
+/* ---- 格子里的「选」按钮 (2026-12-14: 用户自己定哪些图算一组) ---- */
+.room-char-cell-pick {
+  margin-top: 2px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 3px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #e0e0e0);
+  background: transparent;
+  color: var(--text-secondary, #888);
+  cursor: pointer;
+}
+
+.room-char-cell-pick.on {
+  background: var(--accent-color, #007bff);
+  color: #fff;
+  border-color: var(--accent-color, #007bff);
+}
+
+/* 勾上了的格子: 整格描一圈, 一眼能看出这次要统一哪几张 */
+.room-char-cell.picked {
+  border-color: var(--accent-color, #007bff);
+  box-shadow: 0 0 0 2px rgba(0, 123, 255, .18);
+}
+
 /* ---- 格子里的「调整」小按钮 ---- */
 .room-char-cell {
   position: relative;

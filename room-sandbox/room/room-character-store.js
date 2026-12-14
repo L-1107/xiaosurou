@@ -102,6 +102,9 @@
    */
   function overrideFrames(pack, frames, actionPack) {
     var urls = [];
+    // 2026-12-14: blob URL → 原始路径。宿主给的是【原始路径】,
+    //   小屋这边的贴图已经换成 blob URL 了, 要反查回来才知道是哪张图。
+    var pathMap = {};
     var replaced = 0;
 
     function replace(path) {
@@ -109,6 +112,7 @@
       var rec = frames[path];
       if (!rec || !rec.blob) return path;
       var url = URL.createObjectURL(rec.blob);
+      pathMap[url] = path;
       urls.push(url);
       replaced += 1;
       return url;
@@ -164,7 +168,7 @@
       item.path = duoUrl;
     });
 
-    return { urls: urls, replaced: replaced };
+    return { urls: urls, replaced: replaced, pathMap: pathMap };
   }
 
   // ---------------------------------------------------------------- 角色名
@@ -287,6 +291,44 @@
     return true;
   }
 
+  // ---------------------------------------------------------------- 角色级 layout (2026-12-14)
+  //
+  // 【这是什么】
+  //   用户在「我的人物」页点【在屋里调】→ 在屋里实际画面上把角色拖大/拖小/挪位置,
+  //   调好的 {scale, dx, dy} 存在 RoomCharacterDB/meta (id = "layout:<角色>")。
+  //   小屋启动时读出来, 直接套到角色的显示大小和位置上。
+  var LAYOUT_PREFIX = 'layout:';
+  var currentPathMap = {};
+
+  function readAllMeta() {
+    return tx(STORE_META, 'readonly', function (os) { return os.getAll(); })
+      .then(function (rows) { return rows || []; })
+      .catch(function () { return []; });
+  }
+
+  /** 每个角色调过的大小/位置。 */
+  async function readRoleLayouts() {
+    var rows = await readAllMeta();
+    var out = {};
+    rows.forEach(function (rec) {
+      if (!rec || typeof rec.id !== 'string') return;
+      if (rec.id.indexOf(LAYOUT_PREFIX) !== 0) return;
+      var roleId = rec.id.slice(LAYOUT_PREFIX.length);
+      var l = rec.layout || {};
+      out[roleId] = {
+        scale: Number(l.scale) || 1,
+        dx: Number(l.dx) || 0,
+        dy: Number(l.dy) || 0,
+      };
+    });
+    return out;
+  }
+
+  /** blob URL → 原始路径 (给场景反查贴图 key 用)。 */
+  function pathMap() {
+    return currentPathMap;
+  }
+
   // ---------------------------------------------------------------- 对外
 
   /**
@@ -304,6 +346,9 @@
       if (rec && rec.path && rec.blob) frames[rec.path] = rec;
     });
 
+    // 2026-12-14: 用户调过的大小/位置 (角色级)
+    var layouts = await readRoleLayouts();
+    globalThis.__roomCharacterLayouts = layouts;
     var identity = await readIdentity();
     currentIdentity = normalizeIdentity(identity);
 
@@ -315,6 +360,7 @@
     };
     if (Object.keys(frames).length) {
       var overridden = overrideFrames(pack, frames, runtime.actionPack);
+      currentPathMap = overridden.pathMap || {};
       result.replaced = overridden.replaced;
       result.urls = overridden.urls;
     }
@@ -350,6 +396,9 @@
     installNameHook: installNameHook,
     overrideFrames: overrideFrames,
     readIdentity: readIdentity,
+    // 2026-12-14: 角色级 layout
+    readRoleLayouts: readRoleLayouts,
+    pathMap: pathMap,
     normalizeIdentity: normalizeIdentity,
   };
 })(window);

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#eadfce">
   <title>Room MCP Kit</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="room/room.css?v=pose10">
+  <link rel="stylesheet" href="room/room.css?v=pose11">
 </head>
 <body>
   <div class="room-app" data-room-milestone="public-preview">
@@ -98,18 +98,18 @@
 
   <script src="vendor/phaser/phaser.min.js"></script>
   <!-- 嵌在 330 里时的桥接 (只在 room-sandbox/ 有, 独立版小屋不带这个文件) -->
-  <script src="room/embed-bridge.js?v=0.5.2"></script>
+  <script src="room/embed-bridge.js?v=0.5.3"></script>
   <!-- 2026-12-07: 用户自己上传的人物素材。
        宿主「我的人物」设置页把图压缩好存进 IndexedDB (RoomCharacterDB),
        小屋跟宿主同源 → 这里直接读, 把角色包里的贴图换成用户的 (blob: URL)。
        必须在 main.js 之前加载: main.js 建场景前要调 RoomCharacterStore.apply()。 -->
-  <script src="room/room-character-store.js?v=0.2.2"></script>
+  <script src="room/room-character-store.js?v=0.2.3"></script>
   <!-- 2026-12-08: 小屋里的聊天输入条 (只有一条窄窄的输入框)。
        说的话不再进消息面板 —— 直接冒成头顶气泡 (你打的字从你自己头顶冒,
        AI 的话从 AI 头顶冒)。消息走 parent.postMessage 给 330 宿主,
        宿主写进主聊天历史再叫 AI 回来。 -->
   <script src="room/room-chat.js?v=0.2.0"></script>
-  <script type="module" src="room/main.js?v=pose75"></script>
+  <script type="module" src="room/main.js?v=pose76"></script>
   <!-- 📌 2026-12-07: 本地文件版 (file://) 的降级方案已做完但暂时挂着 ——
        file:// 下 <script type="module"> 会被 CORS 拦死 (origin=null), 数据也不能 fetch 本地文件。
        方案: 三个 module 拼 classic bundle + 数据内联 + 图片转 data: URI。
