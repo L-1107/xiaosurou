@@ -291,13 +291,13 @@
     return true;
   }
 
-  // ---------------------------------------------------------------- 角色级 layout (2026-12-14)
+  // ---------------------------------------------------------------- 单张图的 layout (2026-12-14)
   //
   // 【这是什么】
-  //   用户在「我的人物」页点【在屋里调】→ 在屋里实际画面上把角色拖大/拖小/挪位置,
-  //   调好的 {scale, dx, dy} 存在 RoomCharacterDB/meta (id = "layout:<角色>")。
-  //   小屋启动时读出来, 直接套到角色的显示大小和位置上。
-  var LAYOUT_PREFIX = 'layout:';
+  //   用户在「我的人物」页点【在屋里调】→ 在屋里实际画面上把【那一张图】拖大/拖小/挪位置,
+  //   调好的 {scale, dx, dy} 存在 RoomCharacterDB/meta (id = "slotlayout:<贴图路径>")。
+  //   每张图各有自己的一份 (站立/走路/躺着 互不影响)。
+  var SLOT_LAYOUT_PREFIX = 'slotlayout:';
   var currentPathMap = {};
 
   function readAllMeta() {
@@ -306,16 +306,16 @@
       .catch(function () { return []; });
   }
 
-  /** 每个角色调过的大小/位置。 */
-  async function readRoleLayouts() {
+  /** 每张图调过的大小/位置: { [原始贴图路径]: {scale, dx, dy} }。 */
+  async function readSlotLayouts() {
     var rows = await readAllMeta();
     var out = {};
     rows.forEach(function (rec) {
       if (!rec || typeof rec.id !== 'string') return;
-      if (rec.id.indexOf(LAYOUT_PREFIX) !== 0) return;
-      var roleId = rec.id.slice(LAYOUT_PREFIX.length);
+      if (rec.id.indexOf(SLOT_LAYOUT_PREFIX) !== 0) return;
+      var path = rec.id.slice(SLOT_LAYOUT_PREFIX.length);
       var l = rec.layout || {};
-      out[roleId] = {
+      out[path] = {
         scale: Number(l.scale) || 1,
         dx: Number(l.dx) || 0,
         dy: Number(l.dy) || 0,
@@ -346,9 +346,9 @@
       if (rec && rec.path && rec.blob) frames[rec.path] = rec;
     });
 
-    // 2026-12-14: 用户调过的大小/位置 (角色级)
-    var layouts = await readRoleLayouts();
-    globalThis.__roomCharacterLayouts = layouts;
+    // 2026-12-14: 用户调过的每张图大小/位置 (单张级)
+    var layouts = await readSlotLayouts();
+    globalThis.__roomSlotLayouts = layouts;
     var identity = await readIdentity();
     currentIdentity = normalizeIdentity(identity);
 
@@ -396,8 +396,8 @@
     installNameHook: installNameHook,
     overrideFrames: overrideFrames,
     readIdentity: readIdentity,
-    // 2026-12-14: 角色级 layout
-    readRoleLayouts: readRoleLayouts,
+    // 2026-12-14: 单张图的 layout
+    readSlotLayouts: readSlotLayouts,
     pathMap: pathMap,
     normalizeIdentity: normalizeIdentity,
   };

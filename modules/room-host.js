@@ -1755,8 +1755,8 @@
     // 调好的结果直接落库 (调用方不用记得存) —— 下次进小屋自动套上。
     try {
       var store = global.RoomCharacterStore;
-      if (store && typeof store.setRoleLayout === 'function') {
-        await store.setRoleLayout(req && req.role, r.layout);
+      if (store && typeof store.setSlotLayout === 'function') {
+        await store.setSlotLayout(req && req.path, r.layout);
       }
     } catch (error) {
       console.warn('[room-host] 存调整结果失败', error);

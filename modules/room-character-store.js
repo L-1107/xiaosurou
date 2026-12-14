@@ -801,24 +801,23 @@
       .then(function () { return record; });
   }
 
-  // ---------------------------------------------------------------- 角色级 layout (2026-12-14)
+  // ---------------------------------------------------------------- 单张图的 layout (2026-12-14)
   //
-  // 【这是什么】
-  //   用户在「我的人物」页点【在屋里调】→ 在小屋实际画面上把角色拖大/拖小/挪位置,
-  //   调好的 {scale, dx, dy} 存这里。
-  //
-  // 【为什么按【角色】存, 不按图片】
-  //   一个角色有几十张图 (站立 4 + 走路 12 + 各个动作), 每张单独存大小的话,
-  //   角色一走动就忽大忽小 —— 按角色存一份, 站着/坐着/躺着一起变。
+  // 【按【单张图】存, 不按角色 —— 用户 2026-12-14 纠正】
+  //   用户原话:「怎么可能整个角色一起调, 不同位置大小地方都不一样, 必须单张调,
+  //             至于解决走路忽大忽小的是统一大小, 要加了一组的才统一一起调整」
+  //   → key 是【那一格的贴图路径】(slot.path), 每张图各有自己的 {scale, dx, dy}。
+  //   → 走路忽大忽小靠「统一选中的」(勾一组) 去统一。
   //
   // 【存在哪】
-  //   跟角色名放同一个库 (RoomCharacterDB/meta), 只是 id 换成 "layout:<角色>"。
+  //   跟角色名放同一个库 (RoomCharacterDB/meta), id = "slotlayout:<贴图路径>"。
   //   小屋启动时读出来直接套上 (见 room-sandbox/room/room-character-store.js)。
-  var LAYOUT_PREFIX = 'layout:';
+  var SLOT_LAYOUT_PREFIX = 'slotlayout:';
 
-  /** 这个角色调过的大小/位置 (没调过 = 原样)。 */
-  async function getRoleLayout(roleId) {
-    var rec = await tx(STORE_META, 'readonly', function (os) { return os.get(LAYOUT_PREFIX + roleId); });
+  /** 这张图调过的大小/位置 (没调过 = 原样)。 */
+  async function getSlotLayout(path) {
+    if (!path) return { scale: 1, dx: 0, dy: 0 };
+    var rec = await tx(STORE_META, 'readonly', function (os) { return os.get(SLOT_LAYOUT_PREFIX + path); });
     var l = rec && rec.layout;
     return {
       scale: (l && Number(l.scale)) || 1,
@@ -827,10 +826,11 @@
     };
   }
 
-  /** 存这个角色调过的大小/位置。 */
-  async function setRoleLayout(roleId, layout) {
+  /** 存这张图调过的大小/位置。 */
+  async function setSlotLayout(path, layout) {
+    if (!path) return null;
     var record = {
-      id: LAYOUT_PREFIX + roleId,
+      id: SLOT_LAYOUT_PREFIX + path,
       layout: {
         scale: (layout && Number(layout.scale)) || 1,
         dx: (layout && Number(layout.dx)) || 0,
@@ -840,6 +840,24 @@
     };
     await tx(STORE_META, 'readwrite', function (os) { os.put(record); });
     return record.layout;
+  }
+
+  /** 所有调过的图: { [贴图路径]: {scale, dx, dy} }。 */
+  async function listSlotLayouts() {
+    var rows = await tx(STORE_META, 'readonly', function (os) { return os.getAll(); });
+    var out = {};
+    (rows || []).forEach(function (rec) {
+      if (!rec || typeof rec.id !== 'string') return;
+      if (rec.id.indexOf(SLOT_LAYOUT_PREFIX) !== 0) return;
+      var path = rec.id.slice(SLOT_LAYOUT_PREFIX.length);
+      var l = rec.layout || {};
+      out[path] = {
+        scale: Number(l.scale) || 1,
+        dx: Number(l.dx) || 0,
+        dy: Number(l.dy) || 0,
+      };
+    });
+    return out;
   }
 
   global.RoomCharacterStore = {
@@ -862,9 +880,10 @@
     getIdentity: getIdentity,
     setIdentity: setIdentity,
     // 2026-12-14: 角色级 layout (在屋里调好的大小/位置)
-    getRoleLayout: getRoleLayout,
-    setRoleLayout: setRoleLayout,
-    // ---- 2026-12-14: 上传后可自己缩放移动 ----
+    // 2026-12-14: 单张图的 layout (在屋里调好的大小/位置)
+    getSlotLayout: getSlotLayout,
+    setSlotLayout: setSlotLayout,
+    listSlotLayouts: listSlotLayouts,
     SRC_DB_NAME: SRC_DB_NAME,
     SRC_DB_VERSION: SRC_DB_VERSION,
     SRC_STORE: SRC_STORE,

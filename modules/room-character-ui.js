@@ -922,7 +922,7 @@
     }
     if (r && r.ok && r.layout) {
       try {
-        await Store.setRoleLayout(roleId, r.layout);
+        await Store.setSlotLayout(slot.path, r.layout);
       } catch (error) {
         console.error('[room-char] 存调整结果失败', error);
       }

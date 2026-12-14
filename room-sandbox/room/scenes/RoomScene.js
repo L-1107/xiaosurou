@@ -344,7 +344,9 @@ export class RoomScene extends Phaser.Scene {
     this.furnitureManifest = null;
     this.characterPack = null;
     // 2026-12-14: 用户在「我的人物」页调的大小/位置 (从 IndexedDB 读出来)。
-    this.characterLayouts = {};
+    this.slotLayouts = {};
+    // 贴图 key → 原始贴图路径 (layout 的 key 是原始路径)
+    this.textureKeyToPath = {};
     this.characterTextureKeyByPath = {};
     this.charAdjust = null;
     this.actionPack = null;
@@ -607,7 +609,7 @@ export class RoomScene extends Phaser.Scene {
       "requested=", this.hideFurnitureRequested);
     this.createPlaceholderTileset();
     // 2026-12-14: 用户调过的大小/位置 —— 小屋启动时从 IndexedDB 读出来套上。
-    this.characterLayouts = { ...(globalThis.__roomCharacterLayouts || {}) };
+    this.slotLayouts = { ...(globalThis.__roomSlotLayouts || {}) };
     this.buildCharacterTexturePathMap();
     this.configureCharacterTextures();
     this.configureFurnitureTextures();
@@ -1211,14 +1213,14 @@ export class RoomScene extends Phaser.Scene {
   }
 
   /**
-   * 用户在「我的人物」页调的大小/位置 (2026-12-14)。
+   * 【单张图】调过的大小/位置 (2026-12-14)。
    *
-   * 存在 IndexedDB (RoomCharacterDB/meta, id = "layout:<role>") —— 小屋启动时读出来。
-   *   scale = 显示大小倍数 (1 = 原样)
-   *   dx/dy = 屋里位置偏移 (世界像素)
+   * 用户原话:「怎么可能整个角色一起调, 不同位置大小地方都不一样, 必须单张调」
+   *   → key 是【那一格的贴图路径】, 每张图各有自己的 {scale, dx, dy}。
+   *   → 存在 IndexedDB (RoomCharacterDB/meta, id="slotlayout:<path>")。
    */
-  roleLayout(roleId) {
-    const layout = this.characterLayouts?.[roleId];
+  slotLayout(path) {
+    const layout = path ? this.slotLayouts?.[path] : null;
     if (!layout) return { scale: 1, dx: 0, dy: 0 };
     return {
       scale: Number(layout.scale) || 1,
@@ -1227,9 +1229,21 @@ export class RoomScene extends Phaser.Scene {
     };
   }
 
-  /** 角色在屋里的【显示位置】= 逻辑位置 + 用户调的偏移。 */
+  /** 这张【贴图】的 layout (贴图 key → 原始路径 → slotLayouts)。 */
+  textureLayoutFor(textureKey) {
+    const path = this.textureKeyToPath?.[textureKey];
+    return path ? this.slotLayout(path) : { scale: 1, dx: 0, dy: 0 };
+  }
+
+  /** 角色【当前显示的那张图】的 layout。 */
+  layoutForActor(actor) {
+    return this.textureLayoutFor(actor?.sprite?.texture?.key);
+  }
+
+  /** 角色在屋里的【显示位置】= 逻辑位置 + 这张图自己的偏移。 */
   setActorPosition(actor, x, y) {
-    const layout = this.roleLayout(actor.state.id);
+    const layout = this.layoutForActor(actor);
+    actor.logicPos = { x, y };
     actor.sprite.setPosition(x + layout.dx, y + layout.dy);
   }
 
@@ -1242,24 +1256,34 @@ export class RoomScene extends Phaser.Scene {
    */
   buildCharacterTexturePathMap() {
     const map = {};
+    const keyToPath = {};
+    // path 可能是 blob: URL (用户上传过的图) → 换成宿主那份原始路径
+    const store = globalThis.RoomCharacterStore;
+    const pm = store && typeof store.pathMap === "function" ? store.pathMap() : {};
+    const put = (path, key) => {
+      if (!path) return;
+      map[path] = key;
+      keyToPath[key] = pm[path] || path;
+    };
     for (const [id, role] of Object.entries(this.characterPack.roles || {})) {
       for (const [outfitId, outfit] of Object.entries(role.outfits || {})) {
         for (const direction of DIRECTIONS) {
-          const idlePath = this.characterFramePath(outfit, "idle", direction);
-          if (idlePath) map[idlePath] = this.characterTextureKey(id, direction, "idle", outfitId);
+          put(this.characterFramePath(outfit, "idle", direction),
+            this.characterTextureKey(id, direction, "idle", outfitId));
           for (const frame of this.walkFrameKeysOf(outfit, direction)) {
-            const walkPath = this.characterFramePath(outfit, "walk", direction, frame);
-            if (walkPath) map[walkPath] = this.characterTextureKey(id, direction, frame, outfitId);
+            put(this.characterFramePath(outfit, "walk", direction, frame),
+              this.characterTextureKey(id, direction, frame, outfitId));
           }
         }
         const actions = outfit.frames?.actions || {};
         for (const [pose, value] of Object.entries(actions)) {
           if (typeof value !== "string") continue;
-          map[value] = this.characterActionTextureKey(id, pose, null, outfitId);
+          put(value, this.characterActionTextureKey(id, pose, null, outfitId));
         }
       }
     }
     this.characterTextureKeyByPath = map;
+    this.textureKeyToPath = keyToPath;
   }
 
   // ---------------------------------------------------------------- 调整模式 (2026-12-14)
@@ -1269,12 +1293,13 @@ export class RoomScene extends Phaser.Scene {
   //   用户用手指在【屋里实际画面】上拖动 / 捏合 → 调完点【完成】。
   //   交互抄家庭影院 (modules/cinema-room.js): 单指拖动 + 双指捏合。
   //
-  // 【为什么调的是【角色】不是【某一张图】】
-  //   一个角色有几十张图 (站立 4 + 走路 12 + 各个动作), 每张单独调大小的话,
-  //   角色一走动就忽大忽小 —— 所以按【角色】存一份 {scale, dx, dy}, 一起变。
+  // 【调的是【单张图】】(2026-12-14 用户纠正)】
+  //   用户原话:「怎么可能整个角色一起调, 不同位置大小地方都不一样, 必须单张调,
+  //             至于解决走路忽大忽小的是统一大小, 要加了一组的才统一一起调整」
+  //   → 每张图各有自己的 {scale, dx, dy}; 走路忽大忽小靠「统一选中的」去统一。
   //
   // 【存哪】
-  //   调好的结果回给宿主 → 宿主写进 IndexedDB (RoomCharacterDB/meta, id="layout:<role>")
+  //   调好的结果回给宿主 → 存进 IndexedDB (RoomCharacterDB/meta, id="slotlayout:<路径>")
   //   → 下次进小屋自动套上。
 
   /** 宿主给的原始路径 → 小屋里的贴图 key (贴图已换成 blob URL, 要反查)。 */
@@ -1324,12 +1349,23 @@ export class RoomScene extends Phaser.Scene {
     if (!actor) return { ok: false, error: "no_actor" };
     if (this.charAdjust) this.charAdjustStop(false);
 
+    const prev = {
+      hadAction: !!actor.activeFurnitureAction,
+      position: { ...actor.state.position },
+    };
     const key = this.textureKeyForOriginalPath(req.path);
     let placed = false;
     if (req.pose) placed = this.charAdjustPlaceOnFurniture(actor, req.pose);
     if (!placed && key) {
+      // 站着/走路的图: 直接换成这张, 按它自己调过的 layout 摆大小 + 位置
+      const L = this.textureLayoutFor(key);
+      const base = actor.baseDisplay;
       actor.sprite.setTexture(key);
+      if (base) actor.sprite.setDisplaySize(base.width * L.scale, base.height * L.scale);
       actor.sprite.setVisible(true);
+      if (actor.logicPos) {
+        actor.sprite.setPosition(actor.logicPos.x + L.dx, actor.logicPos.y + L.dy);
+      }
     }
     // 停住他 —— 不然他一边走一边被拖
     actor.path = [];
@@ -1337,6 +1373,7 @@ export class RoomScene extends Phaser.Scene {
 
     this.charAdjust = {
       role: req.role,
+      path: req.path,
       actor,
       label: req.label || "",
       base: {
@@ -1345,17 +1382,14 @@ export class RoomScene extends Phaser.Scene {
         x: actor.sprite.x,
         y: actor.sprite.y,
       },
-      prev: {
-        hadAction: !!actor.activeFurnitureAction,
-        position: { ...actor.state.position },
-      },
+      prev,
       scale: 1,
       dx: 0,
       dy: 0,
       pointers: new Map(),
     };
     this.showCharAdjustBar(req.label || "");
-    return { ok: true, label: req.label || "" };
+    return { ok: true, label: req.label || "", path: req.path };
   }
 
   /** 调整中的手势: 单指拖动 = 移动; 双指捏合 = 缩放 (抄影院那套)。 */
@@ -1429,24 +1463,21 @@ export class RoomScene extends Phaser.Scene {
     if (!adjust) return null;
     this.charAdjust = null;
     const actor = adjust.actor;
-    const layout = this.roleLayout(adjust.role);
+    const old = this.slotLayout(adjust.path);
     let result = null;
     if (commit) {
       result = {
-        scale: layout.scale * adjust.scale,
-        dx: layout.dx + adjust.dx,
-        dy: layout.dy + adjust.dy,
+        path: adjust.path,
+        scale: old.scale * adjust.scale,
+        dx: old.dx + adjust.dx,
+        dy: old.dy + adjust.dy,
       };
-      this.characterLayouts[adjust.role] = result;
-      // baseDisplay 里已经含了旧的 layout.scale → 按比例换算成新的
-      const ratio = result.scale / (layout.scale || 1);
-      if (actor.baseDisplay) {
-        actor.baseDisplay = {
-          width: actor.baseDisplay.width * ratio,
-          height: actor.baseDisplay.height * ratio,
-        };
-      }
-      actor.sprite.setScale(actor.sprite.scaleX * ratio, actor.sprite.scaleY * ratio);
+      // 只动【这一张图】
+      this.slotLayouts[adjust.path] = {
+        scale: result.scale,
+        dx: result.dx,
+        dy: result.dy,
+      };
     }
     // 预览用的姿势/贴图要还原 (躺着调完还是躺着会骗 AI「他在睡觉」)
     if (adjust.prev.hadAction) {
@@ -1553,15 +1584,12 @@ export class RoomScene extends Phaser.Scene {
     const style = this.characterPack.roles[state.id];
     if (!style) throw new Error(`Unknown Room character: ${state.id}`);
 
-    // 2026-12-14: 用户调的大小/位置
-    const layout = this.roleLayout(state.id);
     const start = this.tileCenter(state.position);
     state.clothes = this.characterClothes(state);
-    const sprite = this.physics.add.sprite(
-      start.x + layout.dx,
-      start.y + layout.dy,
-      this.characterTextureKey(state.id, state.direction, "idle", state.clothes),
-    );
+    // 2026-12-14: 这张图 (idle) 自己调过的大小/位置
+    const idleKey = this.characterTextureKey(state.id, state.direction, "idle", state.clothes);
+    const layout = this.textureLayoutFor(idleKey);
+    const sprite = this.physics.add.sprite(start.x + layout.dx, start.y + layout.dy, idleKey);
     sprite.setOrigin(0.5, 1);
     // 房间 × 角色 的站姿体型微调 (见 ROOM_CHARACTER_SCALE 注释)。
     // 乘进 baseDisplay 而不是只乘这一处 —— setActorTexture (走路补偿) 和
@@ -1576,8 +1604,8 @@ export class RoomScene extends Phaser.Scene {
     );
     // 记下基准体型, 走路帧要用它算补偿后的显示尺寸
     const baseDisplay = {
-      width: style.displaySize[0] * roomScale * layout.scale,
-      height: style.displaySize[1] * roomScale * layout.scale,
+      width: style.displaySize[0] * roomScale,
+      height: style.displaySize[1] * roomScale,
     };
     sprite.setCollideWorldBounds(true);
     const unscaledFootWidth = CHARACTER_FOOT_WIDTH / Math.abs(sprite.scaleX);
@@ -1623,6 +1651,8 @@ export class RoomScene extends Phaser.Scene {
       // 阶段 9 (2026-09-23): 防重复切房标记,applyAuthorityCharacter enter 分支写入,切房时清掉。
       pendingEnterDoor: null,
       baseDisplay,
+      // 逻辑位置 (不含这张图的偏移); setActorPosition 会更新它
+      logicPos: { x: start.x, y: start.y },
       // 步速跟随后端: RoomServiceClient 下发的 character.speed。
       // 后端 core.py._character_speed() 是唯一权威(默认 owner 1.0 / companion 0.5),
       // 这里再写死一次就会出现两边不同速 -> 后端先走完 -> 前端被 setPosition 瞬移。
@@ -1640,8 +1670,15 @@ export class RoomScene extends Phaser.Scene {
     if (!base) {
       return actor.sprite.setTexture(key);
     }
-    const k = walking ? WALK_DISPLAY_SCALE : 1;
-    return actor.sprite.setTexture(key).setDisplaySize(base.width * k, base.height * k);
+    const layout = this.textureLayoutFor(key);
+    const k = (walking ? WALK_DISPLAY_SCALE : 1) * layout.scale;
+    actor.sprite.setTexture(key).setDisplaySize(base.width * k, base.height * k);
+    // 2026-12-14: 每张图偏移不一样 (站着/坐着/躺着各有各的) →
+    //   不在走路时按【这张图】的偏移重新落位。走路中不动 (位置由速度驱动)。
+    if (!walking && actor.logicPos) {
+      actor.sprite.setPosition(actor.logicPos.x + layout.dx, actor.logicPos.y + layout.dy);
+    }
+    return actor.sprite;
   }
 
   /**
@@ -1962,7 +1999,7 @@ export class RoomScene extends Phaser.Scene {
     const target = this.tileCenter(nextTile);
     // ⚠️ 2026-12-14: 减去用户调的偏移 —— sprite 的位置 = 逻辑位置 + 偏移,
     //   不减的话角色会朝着偏掉的方向走。
-    const layout = this.roleLayout(actor.state.id);
+    const layout = this.layoutForActor(actor);
     const dx = target.x - (actor.sprite.x - layout.dx);
     const dy = target.y - (actor.sprite.y - layout.dy);
     const distance = Math.hypot(dx, dy);
@@ -3406,7 +3443,7 @@ export class RoomScene extends Phaser.Scene {
     actor.actionSprite = null;
     actor.sprite.setVisible(true);
     if (actor.baseDisplay) {
-      actor.sprite.setDisplaySize(actor.baseDisplay.width, actor.baseDisplay.height);
+      const L = this.layoutForActor(actor); actor.sprite.setDisplaySize(actor.baseDisplay.width * L.scale, actor.baseDisplay.height * L.scale);
     } else {
       actor.sprite.setScale(1);
     }
@@ -3512,9 +3549,7 @@ export class RoomScene extends Phaser.Scene {
     const active = actor.activeFurnitureAction;
     let definition = ACTION_POSES[active?.interaction];
     if (!active || !definition) return false;
-    // 2026-12-14: 用户调的大小乘在这里 (坐着/躺着也一起变大变小)。
-    const scale = (Number(active.scale) || Number(entry.state.actionScale) || 1)
-      * this.roleLayout(actor.state.id).scale;
+    const scale = Number(active.scale) || Number(entry.state.actionScale) || 1;
     // 🔴 2026-10-12 用户指出: 坐在地上和坐在有高度的家具上不是同一个姿势。
     // 贴在地板层 (地毯) 上时人是直接坐地上的, 用 sit 会看起来像悬在半空的椅子姿势。
     // 判定沿用 showFurnitureActions 里那套 (layer.role === "floor"), 两处必须一致。
@@ -3532,11 +3567,13 @@ export class RoomScene extends Phaser.Scene {
     }
     const frame = definition.pose === "work" ? actor.actionFrame : null;
     const textureKey = this.characterActionTextureKey(actor.state.id, pose, frame);
+    // 2026-12-14: 这张动作图自己调过的大小
+    const layoutScale = this.textureLayoutFor(textureKey).scale;
     const target = {
       x: entry.state.position.x + active.anchor.x,
       y: entry.state.position.y + active.anchor.y,
     };
-    actor.sprite.setTexture(textureKey).setScale(scale).clearTint().setVisible(true);
+    actor.sprite.setTexture(textureKey).setScale(scale * layoutScale).clearTint().setVisible(true);
     if (definition.free) {
       // 「原图尺寸」姿势: 贴图按【原始像素】画, 不套 canvases/anchors 约定。
       // 锚点 = 图片底边中点 (角色脚下), 因为 sprite 的 origin 是 (0.5, 1)。
@@ -3649,7 +3686,7 @@ export class RoomScene extends Phaser.Scene {
     actor.sprite.setVelocity(0, 0);
     if (actor.state.action === "idle" || actor.state.action === "walking") {
       // 站着或走着: 位置归到当前所在的格 (可能停在两格中间)。
-      const layout = this.roleLayout(actor.state.id);
+      const layout = this.layoutForActor(actor);
       const tile = this.map.worldToTileXY(
         actor.sprite.x - layout.dx,
         actor.sprite.y - layout.dy,
