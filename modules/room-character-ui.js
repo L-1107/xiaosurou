@@ -254,12 +254,27 @@
         + '要透明底 PNG / WebP；长边超过 ' + cap + ' 像素才拒收。';
       return;
     }
+    // 站立和走路是不是一起传的 (2026-12-14)
+    var idleDone = role.slots.filter(function (s) {
+      return s.group === 'idle' && S.custom.has(s.path);
+    }).length;
+    var walkDone = role.slots.filter(function (s) {
+      return s.group === 'walk' && S.custom.has(s.path);
+    }).length;
+    var pairHint = '';
+    if (idleDone > 0 && walkDone === 0) {
+      pairHint = ' ⚠ 你换了站立但没换走路: 走路帧在素材里是画小 1/1.09 的 (引擎播走路时会放大 1.09 倍), '
+        + '它跟内置的站立是一对 —— 只换一边会差一截。站立和走路一起传, 系统才能把比例对好。';
+    } else if (walkDone > 0 && idleDone === 0) {
+      pairHint = ' ⚠ 你换了走路但没换站立: 同理会差一截。站立和走路一起传, 系统才能把比例对好。';
+    }
     hint.textContent = '共 ' + total + ' 张, 已替换 ' + done + ' 张。没上传的用内置那套。'
       + '走路是每个方向 3 帧, 共 4 个方向。'
       + '大小随便 —— 会自动缩到屋里规定的大小（屋里显示多大由屋里定）。'
       + '要透明底 PNG / WebP；长边超过 ' + cap + ' 像素才拒收。'
       + (hasBoxRole ? '这个角色是【画在画布里的小图】, 图会缩进画布里的那一小块, 不用自己留白。' : '')
-      + '换完不满意? 点格子右下角「调整」能自己再缩放移动, 走路那 12 张会统一成一样大。';
+      + '换完不满意? 点格子右下角「调整」能自己再缩放移动, 走路那 12 张会统一成一样大。'
+      + pairHint;
   }
 
   // ---------------------------------------------------------------- AI 自主生活开关 (2026-12-10)
@@ -392,7 +407,10 @@
     opts = opts || {};
     if (!slot) throw new Error('找不到这个格子, 先刷新页面再试');
     var maxEdge = Store.MAX_UPLOAD_EDGE || 2048;
-    var role = roleOf(S.role);
+    // 2026-12-14: 用【这一格自己的角色】, 不是当前页签 ——
+    //   界面上永远一页一个角色, 但探针会拿别的角色的槽位来调,
+    //   那时组内统一的高度不能拿当前角色的组去套。
+    var role = roleOfSlot(slot);
 
     // ---- 长边上限 (超了才拒, 并把实际尺寸告诉他) ----
     var size = await Store.readImageSize(file);
@@ -435,6 +453,19 @@
       await rerenderGroup(role, slot.groupKey);
     }
     return res;
+  }
+
+  /** 这个槽位属于哪个角色 (按路径反查); 查不到就退回当前页签。 */
+  function roleOfSlot(slot) {
+    if (!slot) return roleOf(S.role);
+    var roles = (S.slots && S.slots.roles) || [];
+    for (var i = 0; i < roles.length; i++) {
+      var list = roles[i].slots || [];
+      for (var j = 0; j < list.length; j++) {
+        if (list[j].path === slot.path) return roles[i];
+      }
+    }
+    return roleOf(S.role);
   }
 
   /**
@@ -520,27 +551,38 @@
    */
   async function groupPlan(role, groupKey) {
     var slots = groupSlots(role, groupKey);
-    var idleH = null;
-    var walkH = null;
+    var idle = { sum: 0, n: 0, cap: Infinity };
+    var walk = { sum: 0, n: 0, cap: Infinity };
     for (var i = 0; i < slots.length; i++) {
       var s = slots[i];
       if (s.sprite && s.sprite.frameWidth) continue;   // 九宫格不参与
       var rec = await Store.getSource(s.path);
       if (!rec || !rec.content || !rec.content.w) continue;
       var target = await slotTarget(s);
-      var f = Store.fitScale(rec.content, slotRenderOpts(s, target));
-      var h = rec.content.h * f;
-      if (s.group === 'walk') {
-        if (walkH === null || h < walkH) walkH = h;
-      } else if (idleH === null || h < idleH) {
-        idleH = h;
-      }
+      var opts = slotRenderOpts(s, target, { content: rec.content });
+      var f = Store.fitScale(rec.content, opts);
+      var h = rec.content.h * f;                       // 这一帧「自然」的高度
+      // 这一帧最多能长到多高 (再高就出画布了) —— 全组的目标不能超过它, 否则有一帧够不着
+      var limit = Store.contentLimit(rec.content, opts);
+      var cap = isFinite(limit) ? rec.content.h * limit : Infinity;
+      var bucket = (s.group === 'walk') ? walk : idle;
+      bucket.sum += h;
+      bucket.n += 1;
+      if (cap < bucket.cap) bucket.cap = cap;
     }
-    var walkTarget = null;
+    // 组内统一取【平均】, 不是取最小 ——
+    //   一张画坏的小图不该把整个角色拖小 (12 帧里 1 帧歪了, 不能全组跟着歪)。
+    //   再用【所有帧都够得着的上限】夹一下 → 全组一样大, 这条承诺永远成立。
+    var idleH = idle.n ? Math.min(idle.sum / idle.n, idle.cap) : null;
+    var walkTarget;
     if (idleH !== null) {
-      walkTarget = idleH / (Store.WALK_DISPLAY_SCALE || 1.09);
+      // 站立和走路要差 1/1.09: 引擎播走路时会把贴图放大 1.09 倍,
+      // 走路帧本来就该画小 1/1.09 (实测内置: 站立内容高 240 / 走路 220 = 240/1.09)。
+      walkTarget = Math.min(idleH / (Store.WALK_DISPLAY_SCALE || 1.09), walk.cap);
+    } else if (walk.n) {
+      walkTarget = Math.min(walk.sum / walk.n, walk.cap);   // 只有走路帧 → 用它自己的平均
     } else {
-      walkTarget = walkH;   // 只有走路帧 → 用它自己的
+      walkTarget = null;
     }
     return { idle: idleH, walk: walkTarget };
   }
