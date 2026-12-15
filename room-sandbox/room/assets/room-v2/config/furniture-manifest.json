@@ -38,6 +38,8 @@
     "v2-bathtub-back": "room/assets/room-v2/game/furniture/bathtub/back.png",
     "v2-washbasin-back": "room/assets/room-v2/game/furniture/washbasin/back.png",
     "v2-bath-rug-back": "room/assets/room-v2/game/furniture/bath-rug/back.png",
-    "v2-flower-pot-back": "room/assets/room-v2/game/furniture/flower-pot/back.png"
+    "v2-flower-pot-back": "room/assets/room-v2/game/furniture/flower-pot/back.png",
+
+    "v2-study-desk-back": "room/assets/room-v2/game/furniture/study-desk/back.webp"
   }
 }

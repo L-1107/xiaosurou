@@ -533,8 +533,12 @@
       // 小屋里点右上角的齿轮 → 打开宿主的「我的人物」页
       openRoomCharacterSettings();
     } else if (d.type === 'room:open-target') {
-      // 小屋里点了「跳转类」家具 (书房墙上那台大电视) → 开影院沙盒
-      openCinemaSandbox();
+      // 小屋里点了「跳转类」家具 → 开对应的沙盒
+      //   'cinema'  → 家庭影院沙盒 (书房墙上那台大电视)
+      //   'library' → 图书馆沙盒 (书房沙发前面的书桌)
+      var openTarget = String(d.target || '');
+      if (openTarget === 'library') openReadingSandbox();
+      else openCinemaSandbox();
     } else if (d.type === 'room:commandResult') {
       var entry = pending.get(d.id);
       if (entry) {
@@ -1763,6 +1767,28 @@
     }
     return r;
   };
+
+  /**
+   * 图书馆沙盒 (读书屋)。
+   *
+   * 【为什么不能直接调 openReadingRoomFromHome 就完事】
+   *   那个函数是桌面「图书馆」图标用的 —— 它是个【开关】: 开着再点一次会【退出】。
+   *   小屋里点书桌是「跳过去」, 不是「切换」, 所以先看开着没, 开着了就别动它。
+   *
+   * 【为什么用 openReadingRoomFromHome 而不是 openReadingRoom】
+   *   open() 要求有【当前会话】; 没有就用最近聊过的那条顶上 —— 那套兜底在
+   *   openFromHome 里。小屋这边没有当前会话是常事 → 走 openFromHome 那条路更稳。
+   */
+  function openReadingSandbox() {
+    try {
+      var rr = global.ReadingRoom;
+      if (rr && typeof rr.isOpen === 'function' && rr.isOpen()) return true;
+    } catch (e) { /* ignore */ }
+    var fn = global.openReadingRoomFromHome || global.openReadingRoom;
+    if (typeof fn !== 'function') return false;
+    try { fn(); } catch (e) { return false; }
+    return true;
+  }
 
   /** 「给 AI 看画面」开关 + 帧策略 (给主聊天那边读)。 */
   global.gardenRoomVisionEnabled = visionEnabled;

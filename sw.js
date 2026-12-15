@@ -3748,7 +3748,26 @@
 //   ?v= bump: 沙盒 room-character-store.js 0.2.3→0.2.4、room-char-adjust.js 新增 0.1.0、
 //     main.js pose76→pose77、room.css pose11→pose12; 宿主 room-host.js 的
 //     SANDBOX_URL 0.1.0→0.1.1。
-const CACHE_VERSION = 'v0.2.230.0';
+// 2026-12-15 v0.2.231.0 —— 书房沙发前面的书桌: 摆到地上 + 点一下跳图书馆沙盒
+//   用户原话:
+//     「手势做完了帮我把这个书桌放书房沙发前面的地上，再给它做个点击热点，点它可以跳转去图书馆沙盒」
+//   · 贴图: local-assets/房屋素材/书房书桌.png (1536x1024, 本身带 alpha)
+//     → 裁到 alpha 包围盒 → 1082x990 的 WebP (256KB)
+//     → room-sandbox/room/assets/room-v2/game/furniture/study-desk/back.webp
+//     ⚠️ 【必须裁边】: 家具 sprite 的矩形 = 它的点击热区, 不裁的话点书桌旁边的空白也跳。
+//   · 家具清单 furniture-manifest.json 加 "v2-study-desk-back";
+//     沙盒 main.js 的 furnitureManifest ?v=furniture11 → furniture12。
+//   · data/rooms/study/initial-state.json 加家具 study-desk-1:
+//     position (520,1328) / footprint x23 y80 w19 h3 / scale 0.28 / openTarget "library"。
+//     摆位是【沙发前面】= y 更大 (屏幕更下方): 沙发占 y70..73, 书桌占 y80..82。
+//   · 宿主 modules/room-host.js: room:open-target 改成按 target 分派 ——
+//     'library' → openReadingSandbox() (新加), 其余 → openCinemaSandbox()。
+//     openReadingSandbox() 先查 ReadingRoom.isOpen(): 那个入口是【开关】, 开着再点会退出。
+//     并且走 openReadingRoomFromHome (带「最近聊过的那条顶上」的兜底), 不是 openReadingRoom。
+//   ⚠️ CACHE_VERSION 必须 bump: study/initial-state.json / modules/room-host.js /
+//     room-sandbox/index.html / room-sandbox/room/main.js 都在预缓存清单里。
+//   ?v= bump: 沙盒 room/main.js pose77 → pose78; 宿主 room-host.js 0.4.3 → 0.4.4。
+const CACHE_VERSION = 'v0.2.231.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

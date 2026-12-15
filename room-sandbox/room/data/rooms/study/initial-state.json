@@ -189,6 +189,51 @@
         "width": 50,
         "height": 3
       }
+    },
+    {
+      "id": "study-desk-1",
+      "position": {
+        "x": 520,
+        "y": 1328
+      },
+      "footprint": {
+        "x": 23,
+        "y": 80,
+        "width": 19,
+        "height": 3
+      },
+      "asset": "study-desk",
+      "type": "furniture",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-study-desk-back",
+          "role": "back",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 0.28,
+            "scaleX": 0.28,
+            "scaleY": 0.28
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [],
+      "openTarget": "library",
+      "blocking": true,
+      "runtime_id": "study-desk-1",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 520,
+        "y": 1328
+      },
+      "default_footprint": {
+        "x": 23,
+        "y": 80,
+        "width": 19,
+        "height": 3
+      }
     }
   ],
   "doors": [
