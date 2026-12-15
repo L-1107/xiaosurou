@@ -113,7 +113,7 @@
        AI 的话从 AI 头顶冒)。消息走 parent.postMessage 给 330 宿主,
        宿主写进主聊天历史再叫 AI 回来。 -->
   <script src="room/room-chat.js?v=0.2.0"></script>
-  <script type="module" src="room/main.js?v=pose79"></script>
+  <script type="module" src="room/main.js?v=pose82"></script>
   <!-- 📌 2026-12-07: 本地文件版 (file://) 的降级方案已做完但暂时挂着 ——
        file:// 下 <script type="module"> 会被 CORS 拦死 (origin=null), 数据也不能 fetch 本地文件。
        方案: 三个 module 拼 classic bundle + 数据内联 + 图片转 data: URI。

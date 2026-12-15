@@ -250,7 +250,45 @@
         }
       ],
       "interactiveLayer": "back",
-      "interactions": [],
+      "interactions": [
+        "cook"
+      ],
+      "actionAnchors": {
+        "cook": {
+          "x": 60,
+          "y": -128
+        }
+      },
+      "interactionSlots": {
+        "cook": [
+          {
+            "id": "cookOwner",
+            "anchor": {
+              "x": 60,
+              "y": -128
+            },
+            "facing": "down",
+            "actorIds": [
+              "owner"
+            ],
+            "scale": 0.3,
+            "depthOffset": -10
+          },
+          {
+            "id": "cookCompanion",
+            "anchor": {
+              "x": 162,
+              "y": -132
+            },
+            "facing": "down",
+            "actorIds": [
+              "companion"
+            ],
+            "scale": 0.3,
+            "depthOffset": -10
+          }
+        ]
+      },
       "actionScale": 1.0,
       "blocking": true,
       "runtime_id": "home-kitchen-cabinet-1",
@@ -464,7 +502,7 @@
       "targetRoom": "bathroom",
       "approach": {
         "x": 12,
-        "y": 37
+        "y": 40
       },
       "spawn": {
         "x": 50,
@@ -485,7 +523,7 @@
       "targetRoom": "study",
       "approach": {
         "x": 30,
-        "y": 37
+        "y": 40
       },
       "spawn": {
         "x": 14,
@@ -506,7 +544,7 @@
       "targetRoom": "bedroom",
       "approach": {
         "x": 47,
-        "y": 37
+        "y": 40
       },
       "spawn": {
         "x": 50,
@@ -527,7 +565,7 @@
       "targetRoom": "garden",
       "approach": {
         "x": 96,
-        "y": 37
+        "y": 40
       },
       "spawn": {
         "x": 50,

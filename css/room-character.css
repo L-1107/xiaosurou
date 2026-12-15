@@ -317,3 +317,31 @@
   color: #fff;
   border-color: var(--accent-color, #007bff);
 }
+
+/* ---- 「素材」那一项: 5 个按钮压住说明文字 (2026-12-15) ----
+   用户原话: 「这个素材页那几个按钮压说明文字上了, 要是放不下放下面去嘛」
+   原来 5 个按钮放在 .settings-right 里, 和标题/说明同一排; .settings-right 是
+   justify-content:flex-end, 内容比容器宽时按钮会往【左】溢出, 直接盖在说明文字上
+   (430px 手机上实测重叠 5040 平方像素)。
+   现在改成上下两排: 标题+说明一行, 5 个按钮在下面一行, 放不下自动换行。 */
+.settings-item.room-char-materials-item {
+  /* features-1.css 里 .settings-item 写了 flex-direction:row !important,
+     这里用更高的选择器权重 (.settings-item + .room-char-materials-item) 覆盖成竖排 */
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 10px;
+}
+
+.room-char-materials-text {
+  width: 100%;
+}
+
+.room-char-materials-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+}

@@ -217,7 +217,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 花园小屋 (2026-12-07): 房间本体在 room-sandbox/ 沙盒里跑, 这儿只做宿主桥接
        (全屏 iframe 打开 / 沙盒里点返回 = 退出回首页)。
        2026-12-07 第二轮: 退出改成"隐藏不销毁", AI 才能在用户不在时继续自己生活。 -->
-  <script src="modules/room-host.js?v=0.4.4" defer></script>
+  <script src="modules/room-host.js?v=0.4.5" defer></script>
   <!-- AI 的话 → 花园小屋指令 (2026-12-07):
        AI 不能直接调 JS 函数, 它只能输出文本 —— 所以它把指令写成一段 JSON 标记,
        这里 (room-action-directive.js) 认出这段标记 → 转成命令 → 发给小屋执行,
@@ -229,17 +229,17 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        (2026-12-10: 10 分钟 → 5 分钟; 主聊天在聊的时候整轮不巡视, 停聊 5 分钟才恢复;
         PWA 激活立刻先跑一次 —— 跟宠物屋一个套路。)
        跟现有的应用内主动消息巡视 (in-app-proactive-patrol.js) 一个套路。 -->
-  <script src="modules/room-proactive.js?v=0.2.9" defer></script>
+  <script src="modules/room-proactive.js?v=0.2.10" defer></script>
   <!-- 2026-12-12: 猫 (渺渺) 的巡视从主聊天框搬进小屋体系 —— 跟「AI 自主生活」一个开关 -->
   <script src="modules/room-pet-proactive.js?v=0.2.6" defer></script>
   <!-- 我的人物 (2026-12-07): 花园小屋的人物素材上传页。
        别的玩家可以在这一页上传自己的人物图 —— 不用打包、不用起文件名,
        选完自动缩放到房间规定的画布并压缩。
        规格从房间的角色包推导 (room-character-spec.js), 存在独立 IndexedDB。 -->
-  <link rel="stylesheet" href="css/room-character.css?v=0.1.2">
-  <script src="modules/room-character-spec.js?v=0.1.5" defer></script>
+  <link rel="stylesheet" href="css/room-character.css?v=0.1.3">
+  <script src="modules/room-character-spec.js?v=0.1.6" defer></script>
   <script src="modules/room-character-store.js?v=0.1.6" defer></script>
-  <script src="modules/room-character-ui.js?v=0.2.8" defer></script>
+  <script src="modules/room-character-ui.js?v=0.2.9" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -4571,14 +4571,19 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
               <button id="room-char-name-save-btn" class="settings-mini-btn">保存</button>
             </div>
           </div>
-          <div class="settings-item">
-            <div>
+          <div class="settings-item room-char-materials-item">
+            <div class="room-char-materials-text">
               <label>素材</label>
               <!-- 2026-12-14: 用户原话「传进去就大小不等, 很可能位置、大小不太满意」。
                    → 加了【统一大小】(整组重画成一样大) 和 每格的【调整】(自己缩放移动)。 -->
               <div class="settings-desc">点格子换图; 想让几张一样大, 先在格子里点「选」勾上, 再点「统一选中的」(走路帧和躺床图不该一样大, 所以别全勾); 不想一张张点就用「批量填充」</div>
             </div>
-            <div class="settings-right">
+            <!-- 2026-12-15: 用户原话「这个素材页那几个按钮压说明文字上了, 要是放不下放下面去嘛」
+                 → 原来这 5 个按钮放在 .settings-right 里, 和标题/说明同一排;
+                   .settings-right 是 justify-content:flex-end, 内容比容器宽时按钮往【左】溢出,
+                   直接盖在说明文字上 (430px 手机上实测重叠 5040 平方像素)。
+                   现在改成上下两排: 说明一行, 按钮在下面一行, 一行放不下自动换行。 -->
+            <div class="room-char-materials-actions">
               <!-- 2026-12-14: 「统一大小」改成只动【勾选】的图 ——
                    用户原话「不小心图上传完了再点统一大小, 会所有图全部统一」
                    「以及最好能选择哪些图是一组的, 不可能走路帧和躺床图一样大啊」。 -->

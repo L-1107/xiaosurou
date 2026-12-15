@@ -20,7 +20,8 @@
     "sleep": "lying",
     "sit_bar": "free",
     "bathe": "free",
-    "scrub": "free"
+    "scrub": "free",
+    "cook": "free"
   },
   "animations": {
     "walk": { "frames": ["1", "2", "3", "4", "5", "7", "8", "10", "11"], "frameRate": 8 },
@@ -73,6 +74,7 @@
               "sleep": "room/assets/owner/default-padded/actions/sleep.png",
               "bathe": "room/assets/companion/poses/bathe-girl.png",
               "scrub": "room/assets/owner/poses/scrub.png",
+              "cook": "room/assets/owner/poses/cook.png",
               "work": {
                 "0": "room/assets/owner/default-padded/actions/sit.png",
                 "1": "room/assets/owner/default-padded/actions/sit.png"
@@ -127,6 +129,7 @@
               "sleep": "room/assets/companion/default-padded/actions/shen-sleep.png",
               "bathe": "room/assets/companion/poses/bathe.png",
               "scrub": "room/assets/companion/poses/shen-scrub.png",
+              "cook": "room/assets/companion/poses/cook.png",
               "work": {
                 "0": "room/assets/companion/default-padded/actions/shen-sit.png",
                 "1": "room/assets/companion/default-padded/actions/shen-sit.png"

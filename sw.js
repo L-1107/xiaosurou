@@ -3822,7 +3822,60 @@
 //     room-sandbox/room/scenes/RoomScene.js 都在预缓存清单里
 //   ?v= bump: main.js 里 RoomScene.js pose74→pose75;
 //     room-sandbox/index.html 里 main.js pose78→pose79
-const CACHE_VERSION = 'v0.2.235.0';
+// v0.2.237.0 (2026-12-15): 修「AI 男娃 / 宠物往门那边走 → 悬空走路」。
+//   根因: 客厅墙体贴图下边界在 world y=637, 但地图 walls 层只画到第 35 行 —— 第 36~39 行
+//   (world 576..640) 那条【墙带】被当成可走地板, 寻路会横穿过去; 4 个门的 approach 又都写死
+//   在 y=37 (world 600), 人停在墙里, 比地板线高 37px → 一路悬空。
+//   改法: home/room-map.json 的 walls 第 36..39 行整行补成墙 (可走区从第 40 行/world 640 起);
+//        home/initial-state.json 的 4 个门 approach y 37 -> 40 (人站在门前地板上)。
+//   ⚠️ 这两个文件都在预缓存清单里 (且不带 ?v=, SW 对它们是 cache-first) → 必须 bump CACHE_VERSION。
+// v0.2.236.0 (2026-12-15): 厨房橱柜加「做饭」交互 (点橱柜 → 「做饭」按钮 → 出现做饭图)。
+//   · 新增两张素材: room/assets/owner/poses/cook.png (糖糖) + room/assets/companion/poses/cook.png (沈清越)
+//   · character-pack.json 加了 "cook": "free" + 两个角色的 actions.cook → ?v=pose38
+//   · RoomScene.js 加了 INTERACTION_ACTIONS.cook / ACTION_BADGES.cooking / ACTION_POSES.cook → ?v=pose76
+//   · room-sandbox/room/main.js 加了菜单文案「做饭」+ 角色卡「做饭中」 → ?v=pose80
+//   · 客厅 initial-state.json 的 home-kitchen-cabinet-1 加了 interactions/interactionSlots → ?v=17
+//   ⚠️ 这四个文件都在预缓存清单里 (且不带 ?v=, SW 对它们是 cache-first),
+//     所以 CACHE_VERSION 必须 bump, 否则 SW 一直吐旧版, 改动等于没改。
+// v0.2.238.0 (2026-12-15): 修「我的人物」页 素材那一项 5 个按钮压住说明文字。
+//   症状: 430px 手机上实测, 按钮行 (x 30..389) 和说明文字 (x 57..237) 重叠 5040 平方像素。
+//   根因: 5 个按钮塞在 .settings-right 里 (和标题/说明同一排), .settings-right 是
+//         justify-content:flex-end + flex-grow:1 + min-width:0, 内容比容器宽时按钮往【左】溢出,
+//         直接盖在说明文字上; 而 .settings-item 有 flex-direction:row !important, 改内联 display:block 也没用。
+//   改法: index.html 素材那一项改成 .room-char-materials-item (标题/说明 + 按钮行上下两排);
+//         css/room-character.css 加对应规则 (更高权重覆盖 row!important, 按钮行 flex-wrap 自动换行)。
+//   ⚠️ index.html 在预缓存清单里 (不带 ?v=, SW 对它是 cache-first) → 必须 bump CACHE_VERSION。
+//   ?v= bump: index.html 里 css/room-character.css 0.1.2 -> 0.1.3。
+// v0.2.239.0 (2026-12-15): 修「别的用户上传走路帧 → 一点走路人物原地打转」。
+//   复现 (探针 _reports/probe_room_char_upload_walk.mjs, 合成图模拟别的用户上传):
+//     · 内置实测: owner 站立内容高 241px / 走路 221px (= 241/1.09); companion 253/233。
+//     · 用户只传每方向第1帧时, 步态循环变成 [内置 221px → 用户 296px → 内置 221px] →
+//       同一个循环里两个角色 + 两个尺寸轮流出现, 人物每 180ms 忽大忽小 = 看着原地打转。
+//     · 帧顺序本身没问题: 每个方向都播「第3帧→第1帧→第2帧」, 那只是循环起点不同。
+//   改法:
+//     ① RoomScene.js walkPlaySequence: 这个方向只要用户换过帧, 就只播用户那些帧,
+//        不再把内置帧混进同一个步态循环。
+//     ② modules/room-character-ui.js planForSlots: 用户没传站立帧时, 走路帧的归一化
+//        基准改用【站立帧】的高度 (用户传的优先, 没传就量内置站立那张的实测内容高)。
+//   ⚠️ index.html / room-sandbox/index.html / main.js / RoomScene.js / room-character-ui.js
+//     都在预缓存清单里 → 必须 bump CACHE_VERSION。
+//   ?v= bump: main.js 里 RoomScene.js pose76→pose77; room-sandbox/index.html 里 main.js
+//     pose80→pose81; index.html 里 room-character-ui.js 0.2.8→0.2.9。
+// v0.2.240.0 (2026-12-15): 修「走路时人物四个方向打转」的另一条真因 —— 某张走路帧被「在屋里调」单独调过位置。
+//   线索: 别的用户(琪琪)发来的截图里 16 格全传对、都缩到 192×304; 拿合成图照「16 张全传」跑
+//         基线/当前代码, 走路都正常 → 说明不是「帧顺序 / 少传」。
+//   复现 (探针 _reports/probe_walk_layout.mjs, 基线): 只给 走路·正面 第1帧 (down-h3-02.png)
+//     写一个 slotLayout dx=-30 (「在屋里调」拖过这张), 再从 (32,70) 直线向下走到 (32,78):
+//     4 秒内方向跳 29 次、贴图跳 31 次 (down-2 / left-5 / right-3 轮着闪) = 原地四个方向打转。
+//   根因: updateActor 用 layoutForActor(actor) (= 当前那张贴图的 slotLayout) 去还原逻辑位置:
+//     走路时贴图每 180ms 换一帧、sprite 位置却不动 → 各帧 offset 不同 → 算出来的方向每帧翻一个样。
+//   改法: 记 actor.posOffset = sprite 位置里【实际加过】的偏移; updateActor 减它;
+//         到格用 setActorPosition(..., true) 保持走路中的偏移, 不按当前走路帧的 offset 重落位。
+//   复测: 同一场景 dirFlips 29 → 0, keyFlips 31 → 7 (正常步态), 4 秒走到 (32,78) 正常停。
+//   ⚠️ room-sandbox/room/scenes/RoomScene.js / room-sandbox/index.html / room-sandbox/room/main.js
+//     都在预缓存清单里 → 必须 bump CACHE_VERSION。
+//   ?v= bump: main.js 里 RoomScene.js pose77→pose78; room-sandbox/index.html 里 main.js pose81→pose82。
+const CACHE_VERSION = 'v0.2.240.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

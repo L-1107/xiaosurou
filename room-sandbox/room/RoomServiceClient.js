@@ -76,6 +76,7 @@ const ACTIVITY_BY_ACTION = {
   reading: "read",
   watching_tv: "watch_tv",
   scrubbing: "scrub",
+  cooking: "cook",
 };
 
 export class RoomServiceClient {

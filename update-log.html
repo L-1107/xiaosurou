@@ -166,11 +166,91 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 5.16 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.16</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">用「在屋里调」拖过走路图的人，走路不再原地打转了</div>
+        <ul class="item-list">
+          <li><strong>先核对过了</strong> —— 有用户发来她的上传页截图，一格一格对过：<strong>十六格全传完、都缩到了 192×304</strong>，帧顺序没错，也不是少传。</li>
+          <li><strong>毛病藏在另一处</strong> —— 之前用「在屋里调」把某张<b>走路帧</b>拖过位置的话，人物一走路就会在四个方向里来回乱闪。</li>
+          <li><strong>为什么</strong> —— 走路时贴图每 0.18 秒换一帧，引擎却按「刚换上的那一帧自己调过的位置」去算往哪走；每帧的偏移不一样，方向就跟着每帧翻一个样。</li>
+          <li><strong>现在</strong> —— 走路只按角色实际站的位置算方向，不再随换图乱翻；调过走路图的人也不用重传。</li>
+        </ul>
+      </div>
+    </div>
+    <!-- 5.15 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.15</span>
+        <span class="version-date">2026-12-15</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">走路图只传了一部分时，不再和内置图混着闪</div>
+        <ul class="item-list">
+          <li><strong>问题</strong> —— 上传的走路帧和内置帧被排在同一个走路循环里时，人物每 0.18 秒在两个大小之间来回换，走起来忽大忽小。</li>
+          <li><strong>还有一处</strong> —— 只上传走路帧、没传站立帧时，走路帧的大小按它自己的平均来算，走起来比站着大一圈。</li>
+          <li><strong>现在</strong> —— 上传过的方向只播上传的那几张，不会再和内置的混着放；走路帧的大小改按站立帧来算，走起来和站着一样大。</li>
+          <li><strong>帧顺序不用改</strong> —— 每一方向都是「第3帧→第1帧→第2帧」循环播，那只是起点不同，不影响观感。</li>
+        </ul>
+      </div>
+    </div>
+    <!-- 5.14 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.14</span>
+        <span class="version-date">2026-12-15</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">「我的人物」页的按钮不再压住说明文字了</div>
+        <ul class="item-list">
+          <li><strong>素材那一栏的 5 个按钮挪到下面去了</strong> —— 原来「统一选中的 / 全选 / 清空 / 批量填充 / 恢复内置」和上面的说明文字挤在同一排，屏幕窄一点就直接盖在字上。</li>
+          <li><strong>现在是上下两排</strong> —— 标题和说明占一行，5 个按钮另起一行排在下面；一行放不下就自动换到下一行，不会再压住任何字。</li>
+          <li><strong>按钮还是原来那几个</strong> —— 功能一点没动，只是换了个位置。</li>
+        </ul>
+      </div>
+    </div>
+    <!-- 5.13 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.13</span>
+        <span class="version-date">2026-12-15</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">沈清越和猫去别的房间，不再飘在墙上了</div>
+        <ul class="item-list">
+          <li><strong>他们去门口的时候走在地板上</strong> —— 之前往浴室、书房、卧室那边走，最后几步是踩在墙面上的，看着像悬着飘过去。</li>
+          <li><strong>原因是地板线和地图对不上</strong> —— 客厅的墙画到一半，下面那条墙带在地图里被当成了空地，寻路就会抄近路从墙里穿过去。</li>
+          <li><strong>地图补齐了</strong> —— 现在那条墙带在地图里也是墙，他们只能顺着地板走；四扇门的落脚点也挪到了<strong>门前的地板上</strong>，不再是墙脚。</li>
+          <li><strong>其他房间没动</strong> —— 花园的花墙本来就和地图对得上，卧室、浴室、书房是整幅背景图，都不用改。</li>
+        </ul>
+      </div>
+    </div>
+    <!-- 5.12 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.12</span>
+        <span class="version-date">2026-12-15</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">厨房橱柜能做饭了 —— 点一下就炒菜</div>
+        <ul class="item-list">
+          <li><strong>点厨房橱柜会多出一个「做饭」按钮</strong> —— 按下去，糖糖就站到橱柜前，抄起锅铲炒菜。</li>
+          <li><strong>沈清越也会做饭</strong> —— 他那张是白衬衫加深围裙、拿着锅铲的图，站在橱柜的另一头；糖糖那张是粉头发粉裙子，一样拿着锅铲。</li>
+          <li><strong>用的就是你刚画的那两张</strong> —— 原图直接放进去，一个像素都没改，只是缩到跟屋里其他人物差不多大。</li>
+          <li><strong>站在灶台前做饭</strong> —— 糖糖用左边那个火、沈清越用右边那个火，锅都架在灶眼上；这个动作一次只会有一个人做。</li>
+          <li><strong>AI 也会自己去做饭</strong> —— 以后 AI 自己过日子的时候，看心情也会走到厨房炒一锅，屋里会播报「沈清越走到客厅，在厨房橱柜前做饭」。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 5.11 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v5.11</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-15</span>
       </div>
       <div class="section">
         <div class="section-title new">客厅重新摆了一下 —— 你自己拖的三件家具定下来了</div>

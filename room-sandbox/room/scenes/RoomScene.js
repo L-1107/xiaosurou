@@ -281,6 +281,7 @@ const INTERACTION_ACTIONS = {
   toggle_tv: "watching_tv",
   bathe: "bathing",
   scrub: "scrubbing",
+  cook: "cooking",
 };
 const ACTION_BADGES = {
   sleeping: "Zzz",
@@ -291,6 +292,7 @@ const ACTION_BADGES = {
   watching_tv: "看电视",
   bathing: "泡澡",
   scrubbing: "搓泡泡",
+  cooking: "做饭",
 };
 const ACTION_POSES = {
   sleep: { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
@@ -313,6 +315,10 @@ const ACTION_POSES = {
   bathe: { pose: "bathe", free: true },
   // 「搓泡泡」(2026-12-11): 浴室地垫上搓泡泡, 跟泡澡一样走 free (原图尺寸) 通道。
   scrub: { pose: "scrub", free: true },
+  // 「做饭」(2026-12-15): 站在厨房橱柜前炒菜, 跟泡澡/搓泡泡一样走 free (原图尺寸) 通道。
+  //   贴图是用户画的全身「娃娃」(拿着锅铲炒菜), 两张图尺寸/留白都不一样 →
+  //   位置和大小全靠家具的 interactionSlots (anchor + scale) 调, 引擎不套统一画布。
+  cook: { pose: "cook", free: true },
 };
 
 /**
@@ -419,10 +425,14 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-11: 浴室地垫加「搓泡泡」; 地垫命中区改成只圈板凳那一小块 (solid 遮罩),
       //   不再整块 pointerPassthrough —— 用户原话「不圈地垫, 圈那个板凳就是了嘛」→ v=14 破缓存
       // 2026-12-15: 客厅吧凳 / 厨房橱柜 / 宠物窝的位置固定成用户摆好的那版 → v=16 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=16`);
+      // 2026-12-15: 客厅加「做饭」交互 (橱柜 interactions/interactionSlots) → v=17 破缓存
+      // 2026-12-15: 客厅地图 walls 第 36..39 行补成墙 (可走区对齐地板线) + 4 个门 approach y 37->40 → v=18 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=18`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
-    this.load.tilemapTiledJSON(`room-${roomId}-map`, `room/data/rooms/${roomId}/room-map.json?v=3`);
+    // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
+    //   AI 往门口走会横穿墙面 → 悬空走路) → v=4 破缓存
+    this.load.tilemapTiledJSON(`room-${roomId}-map`, `room/data/rooms/${roomId}/room-map.json?v=4`);
     }
     this.load.image(this.furnitureManifest.background.key, this.furnitureManifest.background.path);
     // 阶段 3: 多房间背景图 (bedroom/study/bathroom),home 仍走 furnitureManifest.background。
@@ -483,7 +493,7 @@ export class RoomScene extends Phaser.Scene {
         //   例: 「泡澡」目前只有 companion (沈清越) 有, owner (用户自己) 还没画。
         //   原来直接 characterActionPath() → throw → 整间房 __roomScene 起不来 (白屏)。
         //   pack 就是「有哪些贴图」的唯一事实源 (跟上面 walkFrameKeysOf 一个思路), 缺就跳过。
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub"]) {
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook"]) {
           const path = this.characterActionPathIfPresent(outfit, pose);
           if (!path) continue;
           this.load.image(
@@ -1244,10 +1254,16 @@ export class RoomScene extends Phaser.Scene {
   }
 
   /** 角色在屋里的【显示位置】= 逻辑位置 + 这张图自己的偏移。 */
-  setActorPosition(actor, x, y) {
-    const layout = this.layoutForActor(actor);
+  setActorPosition(actor, x, y, keepOffset = false) {
+    // 2026-12-15: keepOffset=true 时沿用走路中的 actor.posOffset ——
+    //   到格那一下别按「当前播到的那帧走路图」的 offset 重新落位, 否则 sprite 会被拽一下。
+    const layout = keepOffset
+      ? (actor.posOffset || { dx: 0, dy: 0 })
+      : this.layoutForActor(actor);
     actor.logicPos = { x, y };
     actor.sprite.setPosition(x + layout.dx, y + layout.dy);
+    // sprite 身上实际带的就是这个偏移 —— updateActor 算方向要减它 (见 updateActor 注释)
+    actor.posOffset = { dx: layout.dx, dy: layout.dy };
   }
 
   /**
@@ -1489,6 +1505,9 @@ export class RoomScene extends Phaser.Scene {
       baseDisplay,
       // 逻辑位置 (不含这张图的偏移); setActorPosition 会更新它
       logicPos: { x: start.x, y: start.y },
+      // 2026-12-15: sprite 当前位置里【实际加过】的偏移 (updateActor 算方向要减它;
+      //   不能减「当前贴图」的 offset —— 走路帧每帧换图会让方向乱跳, 见 updateActor 注释)
+      posOffset: { dx: layout.dx, dy: layout.dy },
       // 步速跟随后端: RoomServiceClient 下发的 character.speed。
       // 后端 core.py._character_speed() 是唯一权威(默认 owner 1.0 / companion 0.5),
       // 这里再写死一次就会出现两边不同速 -> 后端先走完 -> 前端被 setPosition 瞬移。
@@ -1513,6 +1532,8 @@ export class RoomScene extends Phaser.Scene {
     //   不在走路时按【这张图】的偏移重新落位。走路中不动 (位置由速度驱动)。
     if (!walking && actor.logicPos) {
       actor.sprite.setPosition(actor.logicPos.x + layout.dx, actor.logicPos.y + layout.dy);
+      // 2026-12-15: 记下 sprite 身上实际加过的偏移 (updateActor 算方向要减它)
+      actor.posOffset = { dx: layout.dx, dy: layout.dy };
     }
     return actor.sprite;
   }
@@ -1835,15 +1856,22 @@ export class RoomScene extends Phaser.Scene {
     const target = this.tileCenter(nextTile);
     // ⚠️ 2026-12-14: 减去用户调的偏移 —— sprite 的位置 = 逻辑位置 + 偏移,
     //   不减的话角色会朝着偏掉的方向走。
-    const layout = this.layoutForActor(actor);
-    const dx = target.x - (actor.sprite.x - layout.dx);
-    const dy = target.y - (actor.sprite.y - layout.dy);
+    // 🔴 2026-12-15 (别的用户「一点走路就原地四个方向打转」):
+    //   要减的是【sprite 身上实际加过的偏移】actor.posOffset, 不是 layoutForActor(当前贴图)。
+    //   走路时贴图每 180ms 换一帧、位置却不动 (setActorTexture walking=true 不落位) ——
+    //   要是每帧拿「当前那帧走路图的 offset」去还原逻辑位置, 用户只要给某张走路帧
+    //   单独调过位置 (在屋里调), 方向就会随贴图切换每帧翻一个样 → 原地打转。
+    //   实测 (基线): 只给 down-h3-02.png 存一个 dx=-30, 直线走 4 秒方向跳 29 次、贴图跳 31 次。
+    const offset = actor.posOffset || { dx: 0, dy: 0 };
+    const dx = target.x - (actor.sprite.x - offset.dx);
+    const dy = target.y - (actor.sprite.y - offset.dy);
     const distance = Math.hypot(dx, dy);
     const arrivalDistance = actor.walkSpeed * WALK_SPEED * (delta / 1000) + 0.5;
 
     if (distance <= arrivalDistance) {
       actor.sprite.setVelocity(0, 0);
-      this.setActorPosition(actor, target.x, target.y);
+      // 2026-12-15: 到格保持走路中用的那个偏移, 不按当前走路帧的 offset 重落位
+      this.setActorPosition(actor, target.x, target.y, true);
       actor.state.position = { x: nextTile.x, y: nextTile.y };
       actor.path.shift();
       this.publishState();
@@ -4814,7 +4842,24 @@ export class RoomScene extends Phaser.Scene {
     const available = this.walkFrameKeysOf(outfit, direction);
     const preferred = (WALK_PLAY_SEQUENCE_BY_ROLE[roleId]?.[direction] ?? [])
       .filter((frame) => available.includes(frame));
-    return preferred.length ? preferred : available;
+    const base = preferred.length ? preferred : available;
+    // 🔴 2026-12-15 (别的用户上传走路帧 → 一点走就「原地打转」):
+    //   用户换过的帧和内置帧【不能混在同一个步态循环里】——
+    //   内置帧的内容高是 221px (站立 241 / 1.09), 用户帧按别的基准归一化过,
+    //   混着播就是人物每 180ms 忽大忽小、两个角色来回换, 看着像原地打转。
+    //   → 这个方向只要用户换过帧, 就只播用户那些帧 (不够就循环, 不拿内置的凑)。
+    const userFrames = base.filter((frame) => this.isUserUploadedFrame(outfit, "walk", direction, frame));
+    return userFrames.length ? userFrames : base;
+  }
+
+  /**
+   * 这张贴图是不是【用户上传的】。
+   * 角色包里用户换过的图, 路径已经被换成 blob: URL (见 room-character-store.js);
+   * 内置的图走的是普通相对路径。
+   */
+  isUserUploadedFrame(outfit, family, direction, frame) {
+    const path = outfit?.frames?.[family]?.[direction]?.[frame];
+    return typeof path === "string" && path.startsWith("blob:");
   }
 
   characterActionPath(role, pose, frame = null) {

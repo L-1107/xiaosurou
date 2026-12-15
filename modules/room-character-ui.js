@@ -569,7 +569,64 @@
    * 少了这一条, 用户把站立和走路一起传上去, 角色一走起来就会大 9%。
    */
   async function groupPlan(role, groupKey) {
-    return planForSlots(groupSlots(role, groupKey));
+    return planForSlots(groupSlots(role, groupKey), role);
+  }
+
+  /**
+   * 内置那张图的实际内容高 (缩进画布之后的自然高)。
+   *
+   * 为什么要现量而不是写死数字:
+   *   用户上传的走路帧要按【站立帧】的高度归一化 (走路 = 站立 ÷ 1.09),
+   *   但用户常常只传走路帧 —— 那基准只能取内置站立帧的实测高度。
+   *   内置素材改过一次就得重写数字, 所以这里直接量 (量一次缓存住)。
+   */
+  var builtinHeightCache = {};
+  async function builtinContentHeight(slot) {
+    if (!slot || !slot.path) return null;
+    if (Object.prototype.hasOwnProperty.call(builtinHeightCache, slot.path)) {
+      return builtinHeightCache[slot.path];
+    }
+    var h = null;
+    try {
+      var url = (Spec.SANDBOX_ROOT || 'room-sandbox/') + slot.path;
+      var res = await fetch(url, { cache: 'force-cache' });
+      if (res.ok) {
+        var blob = await res.blob();
+        var content = await Store.measureContent(blob);
+        var target = await slotTarget(slot);
+        var opts = slotRenderOpts(slot, target, { content: content });
+        h = content.h * Store.fitScale(content, opts);
+      }
+    } catch (e) {
+      h = null;
+    }
+    builtinHeightCache[slot.path] = h;
+    return h;
+  }
+
+  /**
+   * 这个角色【站立帧】的基准高度 (统一走路帧高度时用)。
+   * 用户传过站立帧 → 用他传的 (平均); 没传 → 用内置站立那张的实测高度。
+   */
+  async function roleIdleReference(role) {
+    if (!role || !role.slots) return null;
+    var idleSlots = role.slots.filter(function (s) { return s.group === 'idle'; });
+    var sum = 0;
+    var n = 0;
+    for (var i = 0; i < idleSlots.length; i++) {
+      var rec = await Store.getSource(idleSlots[i].path);
+      if (!rec || !rec.content || !rec.content.w) continue;
+      var target = await slotTarget(idleSlots[i]);
+      var opts = slotRenderOpts(idleSlots[i], target, { content: rec.content });
+      sum += rec.content.h * Store.fitScale(rec.content, opts);
+      n += 1;
+    }
+    if (n) return sum / n;
+    for (var j = 0; j < idleSlots.length; j++) {
+      var h = await builtinContentHeight(idleSlots[j]);
+      if (h) return h;
+    }
+    return null;
   }
 
   /**
@@ -577,7 +634,7 @@
    *
    * 以前只认系统分组 (move / action:xxx), 现在用户可以自己勾选任意几张当一组。
    */
-  async function planForSlots(slots) {
+  async function planForSlots(slots, role) {
     var idle = { sum: 0, n: 0, cap: Infinity };
     var walk = { sum: 0, n: 0, cap: Infinity };
     for (var i = 0; i < slots.length; i++) {
@@ -607,7 +664,15 @@
       // 走路帧本来就该画小 1/1.09 (实测内置: 站立内容高 240 / 走路 220 = 240/1.09)。
       walkTarget = Math.min(idleH / (Store.WALK_DISPLAY_SCALE || 1.09), walk.cap);
     } else if (walk.n) {
-      walkTarget = Math.min(walk.sum / walk.n, walk.cap);   // 只有走路帧 → 用它自己的平均
+      // 🔴 2026-12-15 (别的用户上传走路帧 → 一点走就「原地打转」):
+      //   用户常常【只传走路帧、不传站立帧】。这时基准不能拿她自己那批走路帧的平均
+      //   (那样走起来比站着大一圈 —— 实测 296px vs 内置站立 241px, 走一步弹一下),
+      //   要拿【站立帧】的高度: 用户传过的站立帧优先, 没传就量内置站立那张的实测内容高。
+      //   内置实测: 糖糖 241 / 沈清越 253 / 猫 91 (走路 = 站立 ÷ 1.09)。
+      var ref = await roleIdleReference(role);
+      walkTarget = ref
+        ? Math.min(ref / (Store.WALK_DISPLAY_SCALE || 1.09), walk.cap)
+        : Math.min(walk.sum / walk.n, walk.cap);
     } else {
       walkTarget = null;
     }
@@ -636,7 +701,8 @@
    * @returns {Promise<number>} 重画了几张
    */
   async function rerenderSlots(slots, sharedAdjust) {
-    var plan = await planForSlots(slots);
+    // role 用来算「站立帧基准高度」(见 planForSlots 里的注释)
+    var plan = await planForSlots(slots, slots.length ? roleOfSlot(slots[0]) : null);
     var done = 0;
     for (var i = 0; i < slots.length; i++) {
       var s = slots[i];
@@ -1395,6 +1461,11 @@
     saveSlotFrame: saveSlotFrame,
     // 2026-12-14: 导出给探针用 —— 「调整」浮层的入口
     openEditor: openEditor,
+    // 2026-12-15: 导出给探针用 —— 组内统一高度 / 站立帧基准高度
+    //   (查「上传的走路帧为什么没跟站立对齐」时要用)
+    __planForSlots: planForSlots,
+    __roleIdleReference: roleIdleReference,
+    __builtinContentHeight: builtinContentHeight,
   };
 
   // 自初始化: 包一层 showScreen, 谁切到「我的人物」这一页就自动把清单渲染出来。

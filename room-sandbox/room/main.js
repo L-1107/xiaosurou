@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose75";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose78";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store7";
 
 const Phaser = globalThis.Phaser;
@@ -47,7 +47,7 @@ const RUNTIME_CONFIG_URLS = {
   // 2026-10-27: 走路帧裁到每方向 3 帧 (两角色共 24 张), pack 里不再有 12 帧 → v=pose29
   // 2026-12-10: 新增「泡澡」动作 (bathe, 走 free 原图尺寸通道); owner=女娃 / companion=男娃 两张贴图 → v=pose32
   // 2026-12-12: 新增「宠物」角色 (渺渺) —— 16 张站走 + 7 张动作帧 -> v=pose35
-  characterPack: "room/assets/room-v2/config/character-pack.json?v=pose37",
+  characterPack: "room/assets/room-v2/config/character-pack.json?v=pose38",
   // 2026-10-13: 沙发双人图 transform.y。⚠️ 方向坑: position.y + transform.y, 负数=往上飞。
   // -35 → -40 → -50 → -110 全是越改越高(错), 现在 -20。往下要往 0 / 正数走。
   // 2026-10-15: 双人睡觉图 scale 1 -> 1.15, transform.y 16 -> 71 (下移 55)。-> v=pose27
@@ -76,6 +76,7 @@ const ACTIVITY_LABELS = {
   read_together: "一起看书",
   scrubbing: "搓泡泡中",
   scrub: "搓泡泡中",
+  cook: "做饭中",
 };
 const FURNITURE_LABELS = {
   bed: "床",
@@ -101,6 +102,7 @@ const INTERACTION_LABELS = {
   toggle_tv: "开关电视",
   bathe: "泡澡",
   scrub: "搓泡泡",
+  cook: "做饭",
 };
 window.addEventListener("pointerdown", (pointerEvent) => {
   const actionButton = pointerEvent.target instanceof Element
@@ -146,6 +148,7 @@ function localActivity(character) {
     sleeping: "sleep",
     resting: "rest",
     scrubbing: "scrub",
+    cooking: "cook",
     sitting: "sit",
     working: "work",
     reading: "read",

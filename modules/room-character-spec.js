@@ -33,7 +33,7 @@
   'use strict';
 
   // 角色包在 330 里的位置 (?v=2 → 走 network-first, 改了立刻生效; 断网回落到预缓存那份)
-  var PACK_URL = 'room-sandbox/room/assets/room-v2/config/character-pack.json?v=2';
+  var PACK_URL = 'room-sandbox/room/assets/room-v2/config/character-pack.json?v=3';
 
   // 双人效果图清单 (2026-12-11)。?v= 必须跟 room-sandbox/room/main.js 的 actionPack 一致。
   var ACTION_PACK_URL = 'room-sandbox/room/assets/room-v2/config/action-pack.json?v=pose33';
@@ -54,6 +54,7 @@
     read: '看书',
     work: '工作',
     scrub: '搓泡泡',
+    cook: '做饭',
   };
 
   // 动作 → 画布。跟引擎 RoomScene.js 的 ACTION_POSES 一一对应。
@@ -66,6 +67,7 @@
     rest: 'lying',
     sleep: 'lying',
     sit_bar: 'free',
+    cook: 'free',
   };
 
   // 这些动作在角色包里是【别名】(指向 sit 那张图), 清单里跳过
