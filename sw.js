@@ -3791,7 +3791,38 @@
 //     槽位缩放 1.2 → 1.44: 猫跟着窝同步放大两成
 //     default_position / default_footprint 跟着改 (原来那组值是过期的, 与实际对不上)
 //   ⚠️ CACHE_VERSION 必须 bump: home/initial-state.json 在预缓存清单里
-const CACHE_VERSION = 'v0.2.233.0';
+// 2026-12-15 v0.2.234.0 —— 客厅三件家具位置固定下来 (用户在建造模式里摆好的)
+//   用户原话:「哦位置调好了点, 就这个吧凳, 橱柜和宠物窝的位置, 帮我固定下来」
+//   · data/rooms/home/initial-state.json (只动 position / footprint / default_*):
+//     home-kitchen-cabinet-1  position (463,1555) → (590,1600)
+//                              footprint (2,70,54,27) → (10,73,54,27)
+//     home-stool-1            position (552,1304) → (382,1293)
+//                              footprint (26,53,17,29) → (15,52,17,29)
+//     home-pet-zone-1         position (1307,1514) → (1312,1572)
+//                              footprint (63,63,37,33) → (63,67,37,33)
+//   · footprint 按 RoomScene.layoutFromDefinition() 的口径反推:
+//       x = defaultFootprint.x + Math.round((pos.x - defaultPosition.x) / 16)
+//       y = defaultFootprint.y + Math.round((pos.y - defaultPosition.y) / 16)
+//     (JS Math.round = floor(x+0.5), 不是银行家舍入 —— Python round() 会算错)
+//   · 只挪位置 → footprint 的 width/height 不变 → solid 遮罩 (footprint 局部 0/1 网格)
+//     原样有效, 不用重算 (遮罩是【贴图形状】, 跟着家具整体平移)
+//   · default_position / default_footprint 跟上 (原来那组值是过期的, 与实际对不上)
+//   · 三件的占地都在 100x100 地图内 (宠物窝 x[63,100) y[67,100) 正好贴住右下角)
+//   ⚠️ CACHE_VERSION 必须 bump: home/initial-state.json 在预缓存清单里
+// 2026-12-15 v0.2.235.0 —— 修「角色在家具上做动作时被物理体拽回房间边界」
+//   现象: 客厅宠物窝被摆到最下面一排后, 猫趴进去会浮在帘子前面 (窝挪多少它浮多少)。
+//   根因: placeActorAtFurnitureAction 只挪了 sprite, 没挪 physics body;
+//     body 留在走过来的那格, Arcade 的【世界边界碰撞】下一帧就把 sprite 拽回去。
+//     宠物窝的槽位锚点让猫的贴图底边落到 y≈1731, 而房间世界边界只有 1600 高。
+//   改法:
+//     ① RoomScene.js 新增 detachActorFromWorldBounds / reattachActorToWorldBounds
+//     ② placeActorAtFurnitureAction 落位后: 关世界边界碰撞 + body 同步到落位位置
+//     ③ restoreActorFootAnchor 离开家具时: 装回世界边界碰撞 + body 同步
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html / room-sandbox/room/main.js /
+//     room-sandbox/room/scenes/RoomScene.js 都在预缓存清单里
+//   ?v= bump: main.js 里 RoomScene.js pose74→pose75;
+//     room-sandbox/index.html 里 main.js pose78→pose79
+const CACHE_VERSION = 'v0.2.235.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

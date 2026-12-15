@@ -418,7 +418,8 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-10: 女娃泡澡贴图重新定位 (往下挪+往左挪, 让手靠缸内左壁) → v=12 破缓存
       // 2026-12-11: 浴室地垫加「搓泡泡」; 地垫命中区改成只圈板凳那一小块 (solid 遮罩),
       //   不再整块 pointerPassthrough —— 用户原话「不圈地垫, 圈那个板凳就是了嘛」→ v=14 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=15`);
+      // 2026-12-15: 客厅吧凳 / 厨房橱柜 / 宠物窝的位置固定成用户摆好的那版 → v=16 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=16`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     this.load.tilemapTiledJSON(`room-${roomId}-map`, `room/data/rooms/${roomId}/room-map.json?v=3`);
@@ -3245,12 +3246,40 @@ export class RoomScene extends Phaser.Scene {
     return true;
   }
 
+  /**
+   * 角色在家具上做动作时, 贴图可能落在房间边界【之外】——
+   * 2026-12-15 的实例: 客厅宠物窝被摆到最下面一排 (position.y 1572),
+   * 猫趴进去时贴图底边要落到 y≈1731, 而房间世界边界只有 1600 高。
+   * Arcade 物理体的【世界边界碰撞】会在下一帧把 sprite 拉回边界,
+   * 于是猫被钉在原地不动 —— 窝往下挪多少, 猫就浮在帘子前面多少。
+   *
+   * 修法: 做动作期间关掉世界边界碰撞, 并把 body 同步到落位后的位置
+   * (body 不跟着 sprite 走的话, 物理照样会把它拽回去)。
+   * 离开家具时由 reattachActorToWorldBounds() 装回去。
+   */
+  detachActorFromWorldBounds(actor) {
+    const body = actor.sprite.body;
+    if (!body) return;
+    body.setCollideWorldBounds(false);
+    body.reset(actor.sprite.x, actor.sprite.y);
+  }
+
+  /** 离开家具: 装回世界边界碰撞, 并把 body 放回角色的脚下。 */
+  reattachActorToWorldBounds(actor) {
+    const body = actor.sprite.body;
+    if (!body) return;
+    body.setCollideWorldBounds(true);
+    body.reset(actor.sprite.x, actor.sprite.y);
+  }
+
   restoreActorFootAnchor(actor) {
     if (actor.state.action === "idle" || actor.state.action === "walking") return;
     this.releaseActorSlot(actor);
     delete actor.actionDepth;
     const foot = this.tileCenter(actor.state.position);
     this.setActorPosition(actor, foot.x, foot.y);
+    // 2026-12-15: 离开家具 → 把世界边界碰撞装回去 (做动作期间是关掉的)。
+    this.reattachActorToWorldBounds(actor);
     actor.state.action = "idle";
     // 纯前端化 (2026-12-06): 动作结束 -> 清掉「正坐在哪件家具上」。
     // 本地仓库靠这三个字段在刷新后还原坐姿, 不清就会一直挂着旧家具。
@@ -3424,6 +3453,8 @@ export class RoomScene extends Phaser.Scene {
         target.y + (canvas[1] - anchor.y) * scale,
       );
     }
+    // 2026-12-15: 贴图落位后把物理体也带过去 (为什么必须做见 detachActorFromWorldBounds 的注释)。
+    this.detachActorFromWorldBounds(actor);
     actor.actionDepth = this.actionDepthFor(entry, active.interaction, active.depthOffset);
     actor.label.setVisible(false);
     actor.actionBadge.setVisible(false);
