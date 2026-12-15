@@ -3774,7 +3774,24 @@
 //     糖糖的初始位 (20,80), 右移一格后占地 x21..45 刚好让开)
 //   ⚠️ CACHE_VERSION 必须 bump: study/initial-state.json 在预缓存清单里
 //     (v0.2.231.0 还没上线过, 但本机 SW 已经缓存了 0.28 那版, 不 bump 刷不出来)
-const CACHE_VERSION = 'v0.2.232.0';
+// 2026-12-15 v0.2.233.0 —— 客厅宠物窝放大两成 (窝和猫同步放大)
+//   用户原话:
+//     「再把客厅的宠物窝稍微放大一点, 现在看着又有点小了」
+//     「猫也可以大一点嘛, 同步放大」
+//   · data/rooms/home/initial-state.json 的 home-pet-zone-1:
+//     scale 0.667 → 0.8 (显示 480x434 → 576x520)
+//     position.x 1355 → 1307 —— 右边缘 1595 不变, 贴着房间那面墙往左长;
+//       再往右就出房间了 (地图 100 格 x 16px = 1600 宽)
+//     footprint 70,68,30,28 → 63,63,37,33
+//       (sortY = (63+33)*16 = 1536, 与原来一致 → 深度排序一点没动)
+//     solid 遮罩按新贴图 + 新占地重算 (逐格 alpha 覆盖率 >= 0.5)
+//       —— 不重算的话会「看着是空地却点不了 / 小人走不过去」
+//     槽位锚点 {55,-196} → {66,-235}: 锚点是【绝对像素】不随家具缩放走,
+//       窝变大猫就会跑出篮子 → 重算成同一个贴图位置
+//     槽位缩放 1.2 → 1.44: 猫跟着窝同步放大两成
+//     default_position / default_footprint 跟着改 (原来那组值是过期的, 与实际对不上)
+//   ⚠️ CACHE_VERSION 必须 bump: home/initial-state.json 在预缓存清单里
+const CACHE_VERSION = 'v0.2.233.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
