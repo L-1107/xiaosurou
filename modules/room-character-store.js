@@ -842,6 +842,29 @@
     return record.layout;
   }
 
+  /**
+   * 删掉这张图调过的大小/位置 (2026-12-15)。
+   *
+   * 什么时候要删:
+   *   ① 用户重新上传了这张图 —— 新图构图跟旧图不一样, 旧的倍数/偏移没意义;
+   *      不清的话旧偏移会继续套在新图上, 看着就像这张图被甩到画面外。
+   *   ② 「恢复内置素材」—— 不然内置那张也带着旧的倍数/偏移。
+   */
+  async function deleteSlotLayout(path) {
+    if (!path) return false;
+    await tx(STORE_META, 'readwrite', function (os) { os.delete(SLOT_LAYOUT_PREFIX + path); });
+    return true;
+  }
+
+  /** 一次删掉多张的 layout。 */
+  async function deleteSlotLayouts(paths) {
+    var list = Array.isArray(paths) ? paths : (paths ? [paths] : []);
+    for (var i = 0; i < list.length; i++) {
+      try { await deleteSlotLayout(list[i]); } catch (e) { /* ignore */ }
+    }
+    return true;
+  }
+
   /** 所有调过的图: { [贴图路径]: {scale, dx, dy} }。 */
   async function listSlotLayouts() {
     var rows = await tx(STORE_META, 'readonly', function (os) { return os.getAll(); });
@@ -855,6 +878,8 @@
         scale: Number(l.scale) || 1,
         dx: Number(l.dx) || 0,
         dy: Number(l.dy) || 0,
+        // 2026-12-15: 记下更新时间 —— 「按调过的那张」要挑【最后改的那张】当基准。
+        updatedAt: rec.updatedAt || 0,
       };
     });
     return out;
@@ -883,6 +908,9 @@
     // 2026-12-14: 单张图的 layout (在屋里调好的大小/位置)
     getSlotLayout: getSlotLayout,
     setSlotLayout: setSlotLayout,
+    // 2026-12-15: 删掉某张调过的大小/位置 (换图 / 恢复内置 时用)
+    deleteSlotLayout: deleteSlotLayout,
+    deleteSlotLayouts: deleteSlotLayouts,
     listSlotLayouts: listSlotLayouts,
     SRC_DB_NAME: SRC_DB_NAME,
     SRC_DB_VERSION: SRC_DB_VERSION,

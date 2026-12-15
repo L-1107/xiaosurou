@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose78";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose79";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store7";
 
 const Phaser = globalThis.Phaser;
@@ -635,6 +635,25 @@ async function startRoom() {
     })).then(function (r) {
       return r && r.ok ? r : { ok: false, error: (r && r.error) || 'char_adjust_failed' };
     });
+  };
+
+  /**
+   * 整组同步 (2026-12-15): 一次套上【好几张图】的新大小。
+   *
+   * 「在屋里调」一张张调太累 —— 用户原话「我只缩放一个图, 全部图都能一起缩小吗」。
+   * 素材页勾一组 → 「按调过的那张」→ 宿主把新倍数一次性发过来, 这里套到场景里。
+   */
+  globalThis.__roomCharApply = function (cmd) {
+    var scene = globalThis.__roomScene;
+    if (!scene || typeof scene.applyCharLayouts !== 'function') {
+      return Promise.resolve({ ok: false, error: 'char_apply_unsupported' });
+    }
+    try {
+      var count = scene.applyCharLayouts((cmd && cmd.layouts) || []);
+      return Promise.resolve({ ok: true, count: count });
+    } catch (error) {
+      return Promise.resolve({ ok: false, error: String((error && error.message) || error) });
+    }
   };
 
   globalThis.__roomCaptureFrame = function (options) {

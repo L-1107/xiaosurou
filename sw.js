@@ -3875,7 +3875,35 @@
 //   ⚠️ room-sandbox/room/scenes/RoomScene.js / room-sandbox/index.html / room-sandbox/room/main.js
 //     都在预缓存清单里 → 必须 bump CACHE_VERSION。
 //   ?v= bump: main.js 里 RoomScene.js pose77→pose78; room-sandbox/index.html 里 main.js pose81→pose82。
-const CACHE_VERSION = 'v0.2.240.0';
+// v0.2.241.0 (2026-12-15): 修「在屋里调」真机用不了 —— 卡死 / 调不了 / 关不掉 / 保存后图没了。
+//   线索: 用户原话「一点在屋里调整, 不是弹出旧的那个拖动条, 然后什么也调不了, 缩放复原保存
+//         都没用, 也关不到, 卡死, 必须退出软件才能退出调整, 要不就是偶尔弄出来一个带框的图片,
+//         调整好大小点保存以后, 那张图直接消失了」。
+//   根因① (卡死): 从齿轮进「我的人物」时小屋 iframe 被藏成 1×1 → canvas 高度 0;
+//     showGardenRoom 同步改完样式, 布局要下一帧才更新; 以前 start() 立刻 canvasBox() → null
+//     → 返回 no_canvas, 而 ensureBar() 已经把提示条挂出来且没设 hidden → 一根按钮全失灵
+//     (state 是 null, finish 第一行就 return) 的条子糊在屏幕上 → 只能退出软件。
+//     改法: start() 先等 canvas 有尺寸 (rAF 轮询, 最多 3 秒); 提示条默认 hidden, 真进调整才显示;
+//           失败路径一律 hideUI(); finish() 在 state 为空时也能把残条收掉。
+//   根因② (保存后图没了): 以前只改「角色当前正显示的那张」—— 调的要是别的朝向 / 走路帧, 预览一收
+//     屋里什么都不会变; 而且图能拖出画面 / 缩到 10% → 存下去就像图没了。
+//     改法: scene.charAdjustApply 把角色切到刚调的那张站立图; 拖动夹在可视区 (至少 25% 看得见),
+//           缩放收到 30%~300%; 基准位置由场景夹进可视区 (拉回的量算进 dx/dy)。
+//   根因③ (还原救不回来): 以前还原 = 回到刚进来时的样子, 而那里面含着上次存进去的偏移 →
+//     再点完成又把旧偏移原样写回去。现在还原 = 回到原样 (1 倍、不偏移), 点完成就存成 {1,0,0}。
+//   另外: 调完回到「我的人物」页 (以前把人留在屋里); 重新上传 / 恢复内置时清掉旧的 slot layout。
+//   同一批还加了【整组同步】: 素材页勾一组 → 「按调过的那张」→ 全组按那一帧的倍数一起缩。
+//     用户原话「我后来画的走路帧传上去以后全部都大了」「我只缩放一个图, 全部图都能一起缩小吗,
+//     还是照样在取平均值」——「统一选中的」是【重画成一样大】(目标高度取平均/站立基准),
+//     不跟单张的倍数走; 新按钮以【你调过的那一帧】为准 (取最后改的那张)。
+//     链路: room-character-ui.js handleSyncGroup → Store.setSlotLayout → gardenRoomRequest
+//     {kind:'charApply'} → embed-bridge → main.js __roomCharApply → RoomScene.applyCharLayouts。
+//     (走路帧跟站立帧是一组的: 引擎走路时 ×1.09, 所以勾了走路帧会把站立帧一起带上)
+//   ?v= bump: room-sandbox/index.html 里 room-char-adjust.js 0.1.0→0.2.0、main.js pose82→pose83、
+//     embed-bridge.js 0.5.3→0.5.4; main.js 里 RoomScene.js pose78→pose79;
+//     index.html 里 room-host.js 0.4.5→0.4.6、room-character-store.js 0.1.6→0.1.7、
+//     room-character-ui.js 0.2.9→0.2.10。
+const CACHE_VERSION = 'v0.2.241.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

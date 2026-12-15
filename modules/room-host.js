@@ -1740,20 +1740,46 @@
    * @returns {Promise<{ok:boolean, error?:string, layout?:object}>}
    */
   global.gardenRoomCharAdjust = async function (req) {
+    // 2026-12-15: 记下进来之前小屋是开着还是藏着的 ——
+    //   从齿轮进来的 (我的人物) 小屋是藏着的 → 调完要藏回去, 回到「我的人物」页;
+    //   以前调完把用户留在屋里 (设置页被 iframe 盖着), 看着就是「保存后图没了」。
+    var wasVisible = visible;
     if (!frame) {
       everOpened = true;
       createFrame();
     }
     var ok = await waitRoomReady(30000);
-    if (!ok) return { ok: false, error: 'room_not_ready' };
+    if (!ok) {
+      if (!wasVisible) closeGardenRoom();
+      return { ok: false, error: 'room_not_ready' };
+    }
     showGardenRoom();
-    var r = await requestCommand({
-      kind: 'charAdjust',
-      role: req && req.role,
-      path: req && req.path,
-      pose: (req && req.pose) || null,
-      label: (req && req.label) || '',
-    }, 30 * 60 * 1000);
+    // 2026-12-15: showGardenRoom 同步改完样式, 布局要下一帧才更新 → 立刻发命令时
+    //   小屋里的 start() 会撞上 canvas 高度 0 的窗口 (返回 no_canvas)。
+    //   这里先等两帧 (rAF 不跑也有 160ms 兜底); 小屋那边 start() 自己也会等 (双保险)。
+    await new Promise(function (resolve) {
+      var done = false;
+      function fin() { if (done) return; done = true; resolve(); }
+      try {
+        global.requestAnimationFrame(function () {
+          global.requestAnimationFrame(fin);
+        });
+      } catch (e) { /* ignore */ }
+      setTimeout(fin, 160);
+    });
+    var r;
+    try {
+      r = await requestCommand({
+        kind: 'charAdjust',
+        role: req && req.role,
+        path: req && req.path,
+        pose: (req && req.pose) || null,
+        label: (req && req.label) || '',
+      }, 30 * 60 * 1000);
+    } finally {
+      // 调完 (完成 / 取消 / 失败) 都回到用户进来前的样子
+      if (!wasVisible) closeGardenRoom();
+    }
     // ⚠️ requestCommand 外面那层是 { ok, state }, 真正结果在 state 里
     //   (embed-bridge 的 runCommand 统一包了一层)。这里拆开, 调用方只看一层。
     if (r && r.ok && r.state && typeof r.state === 'object') r = r.state;

@@ -167,6 +167,13 @@
           promise = Promise.resolve(typeof adjust === 'function'
             ? adjust(cmd)
             : { ok: false, error: 'char_adjust_unsupported' });
+        } else if (kind === 'charApply') {
+          // 2026-12-15: 整组同步 —— 宿主把几张图的新大小一次性发过来, 小屋立刻套上。
+          //   (素材页「按调过的那张」用; 「在屋里调」一次只能改一张。)
+          var applyMany = globalThis.__roomCharApply;
+          promise = Promise.resolve(typeof applyMany === 'function'
+            ? applyMany(cmd)
+            : { ok: false, error: 'char_apply_unsupported' });
         } else if (kind === 'capture') {
           // 🔴 2026-12-11: 抓一帧屋里的画面 (给主 API 真的看到, 不是文字描述)
           var capture = globalThis.__roomCaptureFrame;

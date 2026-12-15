@@ -431,6 +431,13 @@
     //   那时组内统一的高度不能拿当前角色的组去套。
     var role = roleOfSlot(slot);
 
+    // 2026-12-15: 换图 = 旧的大小/位置没意义了 (新图构图不同) ——
+    //   不清掉的话, 以前「在屋里调」存下的倍数/偏移会继续套在新图上,
+    //   看着就像这张图被甩到画面外 (用户原话「保存以后那张图直接消失了」)。
+    try {
+      if (typeof Store.deleteSlotLayout === 'function') await Store.deleteSlotLayout(slot.path);
+    } catch (e) { /* ignore */ }
+
     // ---- 长边上限 (超了才拒, 并把实际尺寸告诉他) ----
     var size = await Store.readImageSize(file);
     if (Math.max(size.width, size.height) > maxEdge) {
@@ -820,6 +827,11 @@
       await Store.deleteFrames(paths);
       // 原图也要删 —— 不然下次上传同名字的格子, 组内统一会拿旧原图算高度
       try { await Store.deleteSources(paths); } catch (e) { /* 原图库没了也无所谓 */ }
+      // 2026-12-15: 「在屋里调」存下的大小/位置也要清 ——
+      //   不然恢复成内置素材了, 内置那张还带着旧的倍数/偏移 (看着像图飞了)。
+      try {
+        if (typeof Store.deleteSlotLayouts === 'function') await Store.deleteSlotLayouts(paths);
+      } catch (e) { /* ignore */ }
       S.custom = await Store.listFramePaths();
       render();
       toast('「' + role.label + '」已恢复内置素材');
@@ -997,6 +1009,10 @@
       toast('取消啦, 没改');
     } else if (r && r.error === 'room_not_ready') {
       toast('小屋没打开, 先手动进一次花园小屋', true);
+    } else if (r && (r.error === 'no_canvas' || r.error === 'image_not_found')) {
+      // 2026-12-15: 这两个是「画面/图没准备好」, 不是用户搞错了 ——
+      //   让他再点一次就行, 别只丢一串英文错误码。
+      toast('小屋画面还没准备好, 再点一次「在屋里调」', true);
     } else {
       toast('没能进小屋调整 (' + (r && r.error ? r.error : '?') + ')', true);
     }
@@ -1281,6 +1297,82 @@
   }
 
   /**
+   * 「按调过的那张」—— 把勾选的几张【大小】统一成【你调过的那一帧】的大小 (2026-12-15)。
+   *
+   * 用户原话: 「选成一组了以后, 统一大小他也只能选个平均值, 我只缩放一个图,
+   *            全部图都能一起缩小吗, 还是照样在取平均值」
+   * → 「统一选中的」是【重画成一样大】: 目标高度取平均值 (或站立帧的高度),
+   *   缩放其中一张**不会**带动全组。这一条补上【以谁为准】。
+   *
+   * 【基准帧怎么找】
+   *   「在屋里调」把倍数存在 Store 的 slotLayout 里 ({scale,dx,dy}) → 以它为准;
+   *   scale = 1 的是【没调过】的, 不算基准; 好几张调过时取【最后改的那张】。
+   *
+   * 【走路帧跟站立帧是一组的】
+   *   引擎播走路时会把贴图放大 1.09 倍, 所以走路帧本来就比站立帧画小 1/1.09。
+   *   只缩走路帧不缩站立帧 → 角色一走起来就比站着小一截 (看着像忽大忽小)。
+   *   所以勾了走路帧就把同角色的站立帧一起带上 (提示里会说明)。
+   */
+  async function handleSyncGroup() {
+    var role = roleOf(S.role);
+    if (!role) return;
+    var slots = pickedSlots(role);
+    if (!slots.length) {
+      toast('先勾几张图 (要统一大小的那些)', true);
+      return;
+    }
+    var layouts = {};
+    try { layouts = (await Store.listSlotLayouts()) || {}; } catch (e) { layouts = {}; }
+    // 基准: 勾选里【调过倍数】的那几张中, 最后改的那一张
+    var ref = null;
+    for (var i = 0; i < slots.length; i++) {
+      var l = layouts[slots[i].path];
+      if (!l) continue;
+      var sc = Number(l.scale) || 1;
+      if (Math.abs(sc - 1) < 0.001) continue;          // 没调过大小 → 不当基准
+      if (!ref || (Number(l.updatedAt) || 0) >= (Number(ref.layout.updatedAt) || 0)) {
+        ref = { slot: slots[i], layout: l };
+      }
+    }
+    if (!ref) {
+      toast('这几张还没调过大小 · 先在屋里调其中一张, 再点这个', true);
+      return;
+    }
+    var scale = Number(ref.layout.scale) || 1;
+    // 走路帧 → 站立帧一起带上 (引擎走路时 ×1.09, 两边不一起缩会忽大忽小)
+    var targets = slots.slice();
+    var extra = 0;
+    for (var j = 0; j < slots.length; j++) {
+      if (slots[j].group !== 'walk') continue;
+      for (var k = 0; k < role.slots.length; k++) {
+        var idle = role.slots[k];
+        if (idle.group !== 'idle') continue;
+        if (targets.indexOf(idle) >= 0) continue;
+        targets.push(idle);
+        extra++;
+      }
+      break;      // 站立帧加一次就够
+    }
+    var applied = [];
+    for (var n = 0; n < targets.length; n++) {
+      var s = targets[n];
+      var own = layouts[s.path] || { scale: 1, dx: 0, dy: 0 };
+      var next = { scale: scale, dx: Number(own.dx) || 0, dy: Number(own.dy) || 0 };
+      try { await Store.setSlotLayout(s.path, next); } catch (e) { continue; }
+      applied.push({ path: s.path, scale: next.scale, dx: next.dx, dy: next.dy });
+    }
+    // 立刻让小屋套上 (不然得退出小屋再进来才看得到)
+    try {
+      if (typeof global.gardenRoomRequest === 'function') {
+        await global.gardenRoomRequest({ kind: 'charApply', layouts: applied }, 10000);
+      }
+    } catch (e) { /* 小屋没开着就算了: 存下来了, 下次进屋自动套上 */ }
+    render();
+    toast('已把 ' + applied.length + ' 张统一成 ' + Math.round(scale * 100) + '%'
+      + (extra ? ' (含 ' + extra + ' 张站立帧)' : ''));
+  }
+
+  /**
    * 存名字: 写进 IndexedDB, 再推给开着的小屋 (头顶名立刻变)。
    *
    * @param {HTMLInputElement} input 输入框
@@ -1401,6 +1493,12 @@
     if (unifyBtn && !unifyBtn._bound) {
       unifyBtn._bound = true;
       unifyBtn.addEventListener('click', handleUnify);
+    }
+    // 2026-12-15: 「按调过的那张」—— 全组按你调过的那一帧的倍数一起缩
+    var syncBtn = el('room-char-sync-btn');
+    if (syncBtn && !syncBtn._bound) {
+      syncBtn._bound = true;
+      syncBtn.addEventListener('click', handleSyncGroup);
     }
     var resetBtn = el('room-char-reset-btn');
     // 2026-12-14: 「全选」/「清空」—— 勾选这一组的时候用得上

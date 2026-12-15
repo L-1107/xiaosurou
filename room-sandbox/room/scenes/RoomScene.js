@@ -1356,28 +1356,128 @@ export class RoomScene extends Phaser.Scene {
    * 用户在基准上拖出来的差量, 就是新的 dx/dy。
    */
   charAdjustBaseline(req) {
-    const L = this.slotLayout(req && req.path);
+    // 2026-12-15: ignoreLayout=true → 问「原样」的基准 (1 倍、不偏移) ——
+    //   「在屋里调」的「还原」要按它回到默认, 否则会把上次存的错偏移原样写回去。
+    const ignoreLayout = !!(req && req.ignoreLayout);
+    const L = ignoreLayout
+      ? { scale: 1, dx: 0, dy: 0 }
+      : this.slotLayout(req && req.path);
     const size = this.charAdjustWorldSize(req);
     const actor = this.actors.get(req && req.role);
+    const pose = (req && req.pose) || null;
+    // 2026-12-15: 动作图 (上床休息/坐沙发/泡澡/做饭…) 的基准 = 它真正会摆的那个位置,
+    //   不是【角色站着的脚边】——
+    //   以前用户照着站着的预览拖出来的偏移, 等 AI 上床时就被加到床上那张图上
+    //   → 图被挪到床上别处 → 「调整过后的休息应该出现, 但就是消失了」。
+    //   摆位定不下来 (这间房里没有那件家具) → 位置不由人定, 只能改大小。
+    let offsetAllowed = true;
+    let worldW = size.w * L.scale;
+    let worldH = size.h * L.scale;
     let x = 0;
     let y = 0;
-    if (actor && actor.logicPos) {
-      x = actor.logicPos.x + L.dx;
-      y = actor.logicPos.y + L.dy;
+    let actionPlace = null;
+    if (pose) {
+      const place = this.charAdjustActionPlacement(
+        req && req.role, pose, req && req.naturalW, req && req.naturalH,
+      );
+      actionPlace = place;
+      if (place && place.known) {
+        x = place.x + L.dx;
+        y = place.y + L.dy;
+        worldW = place.worldW * L.scale;
+        worldH = place.worldH * L.scale;
+      } else {
+        offsetAllowed = false;
+        const scaleHint = place && place.scale ? place.scale : 1;
+        worldW = size.w * scaleHint * L.scale;
+        worldH = size.h * scaleHint * L.scale;
+        const standing = (actor && actor.activeFurnitureAction && actor.state?.position)
+          ? this.tileCenter(actor.state.position)
+          : null;
+        if (actor && actor.logicPos) {
+          x = (standing || actor.logicPos).x;
+          y = (standing || actor.logicPos).y;
+        } else {
+          const cam = this.cameras.main;
+          x = cam.midPoint.x;
+          y = cam.midPoint.y;
+        }
+      }
+    } else if (actor && actor.logicPos) {
+      // 2026-12-15: 角色正在床上/沙发上时, 动作摆位把 logicPos 改成了【床上的位置】——
+      //   站着那张图的预览要落在【它站起来会站的那个格子】, 不然预览跟真位置对不上。
+      const standing = (actor.activeFurnitureAction && actor.state?.position)
+        ? this.tileCenter(actor.state.position)
+        : null;
+      const foot = standing || actor.logicPos;
+      x = foot.x + L.dx;
+      y = foot.y + L.dy;
     } else {
       // 角色不在屋里 → 摆在画面中间
       const cam = this.cameras.main;
       x = cam.midPoint.x;
       y = cam.midPoint.y;
     }
+    // 2026-12-15: 基准要落在【看得见的范围】里 ——
+    //   以前存的偏移把图甩到屋外时, 贴出来的预览整个在画面外 → 用户只看到一根条子,
+    //   看着就是「那张图直接消失了」。这里把基准拉回可视区, 并把拉回来的量算进 dx/dy:
+    //   「进来不动 = 什么都不改」仍然成立, 而点【完成】就能把图救回画面里。
+    // 2026-12-15: 基准要落在【看得见的范围】里 ——
+    //   以前存的偏移把图甩到屋外时, 贴出来的预览整个在画面外 → 用户只看到一根条子,
+    //   看着就是「那张图直接消失了」。这里把基准拉回可视区, 并把拉回来的量算进 dx/dy:
+    //   「进来不动 = 什么都不改」仍然成立, 而点【完成】就能把图救回画面里。
+    //
+    // ⚠ 2026-12-15 再修正: 旧口径要求【整张图都在画面里】, 可相机是跟着角色走的 ——
+    //   角色的头本来就经常在画面上沿外面 (实测 18 个槽位里 8 个被夹:
+    //   坐沙发的头、做饭的肩、睡觉的身子…)。一夹, 预览就跟屋里真实摆位对不上
+    //   (实测差 30~320 世界像素), 用户照着预览拖 → 偏移落到别的位置 → 图又跑了
+    //   —— 跟之前「AI 一上床图就消失」是同一个病根。
+    //   现在改成【至少 25% 看得见就不碰它】(跟拖动时 clampAnchor 同一个口径),
+    //   只有图几乎整个在画面外 (真的「消失了」) 才救, 而且只挪到刚刚看得见的程度。
+    //
+    // ⚠ 动作姿势 (上床/坐沙发/做饭…) 的位置是【家具定的】, 一点都不准都不能挪:
+    //   挪了预览就跟真实摆位对不上。所以动作图一律不夹 —— 真看不见了让用户点【还原】,
+    //   还原写的就是 {1,0,0}, 图会原样回到床/沙发上, 那才是真的「救回来」。
+    const view = this.cameras.main.worldView;
+    let dx = L.dx;
+    let dy = L.dy;
+    const actionPlaced = !!(pose && actionPlace && actionPlace.known);
+    if (!ignoreLayout && !actionPlaced && view && view.width > 0 && view.height > 0) {
+      const MIN_VISIBLE = 0.25;
+      const halfW = worldW / 2;
+      const overlap = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c));
+      // sprite 的 origin 是 (0.5, 1): x 是水平中心, y 是底边中点
+      const visX = overlap(x - halfW, x + halfW, view.x, view.x + view.width) / worldW;
+      const visY = overlap(y - worldH, y, view.y, view.y + view.height) / worldH;
+      let nx = x;
+      let ny = y;
+      if (visX < MIN_VISIBLE) {
+        // 整张图在画面左边 / 右边 → 把锚点挪进画面
+        if (x + halfW <= view.x) nx = view.x;
+        else if (x - halfW >= view.x + view.width) nx = view.x + view.width;
+      }
+      if (visY < MIN_VISIBLE) {
+        // 整张图在画面上边 → 底边挂下来 25%; 在下边 → 锚点抬到画面下沿
+        if (y <= view.y) ny = view.y + MIN_VISIBLE * worldH;
+        else if (y - worldH >= view.y + view.height) ny = view.y + view.height;
+      }
+      if (nx !== x || ny !== y) {
+        dx = L.dx + (nx - x);
+        dy = L.dy + (ny - y);
+        x = nx;
+        y = ny;
+      }
+    }
     return {
-      worldW: size.w * L.scale,
-      worldH: size.h * L.scale,
+      worldW: worldW,
+      worldH: worldH,
       worldX: x,
       worldY: y,
       scale: L.scale,
-      dx: L.dx,
-      dy: L.dy,
+      dx: dx,
+      dy: dy,
+      // 2026-12-15: 位置能不能由人来定 (动作图摆位定不下来时是 false)
+      offsetAllowed: offsetAllowed,
     };
   }
 
@@ -1387,7 +1487,7 @@ export class RoomScene extends Phaser.Scene {
    * 立刻生效: 角色正在用这张图的话, 马上换成新的大小/位置。
    * 存盘: 宿主那边收到结果会写进 IndexedDB, 下次进屋自动套上。
    */
-  charAdjustApply(path, layout) {
+  charAdjustApply(path, layout, opts) {
     if (!path) return null;
     const L = {
       scale: Number(layout && layout.scale) || 1,
@@ -1396,12 +1496,60 @@ export class RoomScene extends Phaser.Scene {
     };
     this.slotLayouts[path] = L;
     for (const actor of this.actors.values()) {
-      if (actor.activeFurnitureAction) continue;   // 动作姿势的缩放归家具槽位管
+      if (actor.activeFurnitureAction) {
+        // 2026-12-15: 正在家具上做动作的 (比如躺在床上调「上床休息」那张) →
+        //   重新摆一次, 立刻看到新的大小/位置 (以前直接跳过, 看着像没生效)。
+        const entry = this.furniture.get(actor.activeFurnitureAction.furnitureId);
+        if (entry) this.placeActorAtFurnitureAction(actor, entry);
+        continue;
+      }
       const key = actor.sprite && actor.sprite.texture && actor.sprite.texture.key;
       if (!key) continue;
       this.setActorTexture(actor, key, this.actorTextureIsWalk(actor, key));
     }
+    // 2026-12-15: 保存后让屋里这个角色【直接显示刚调的那张图】——
+    //   以前只改「角色当前正显示的那张」: 调的要是别的朝向 / 走路帧, 预览一收,
+    //   屋里什么都不会变 (用户原话「点保存以后, 那张图直接消失了」)。
+    if (opts && opts.role) this.showAdjustedFrame(opts.role, path);
     return L;
+  }
+
+  /**
+   * 一次套上【好几张图】的新大小 (2026-12-15)。
+   *
+   * 素材页「按调过的那张」用 —— 勾一组 → 一次全改完, 屋里立刻能看到。
+   * 只改大小/位置, **不**切角色当前显示的那张 (那是「在屋里调」保存时干的事)。
+   */
+  applyCharLayouts(layouts) {
+    const list = Array.isArray(layouts) ? layouts : [];
+    let n = 0;
+    for (const item of list) {
+      if (!item || !item.path) continue;
+      this.charAdjustApply(item.path, item, null);
+      n += 1;
+    }
+    return n;
+  }
+
+  /**
+   * 把角色切到「刚调的那张图」上 (2026-12-15)。
+   * 只在它是这个角色的【站立帧】时切 (动作姿势 / 走路帧归动作和步态管, 不能硬摆)。
+   * 按贴图 key→原始路径反查, 所以用户上传过的图 (包里路径已换成 blob URL) 也能对上。
+   */
+  showAdjustedFrame(roleId, path) {
+    const actor = this.actors.get(roleId);
+    if (!actor || !actor.sprite || actor.activeFurnitureAction) return false;
+    const outfit = this.characterOutfitId(roleId);
+    for (const dir of DIRECTIONS) {
+      const key = this.characterTextureKey(roleId, dir, "idle", outfit);
+      if (this.textureKeyToPath?.[key] !== path) continue;
+      actor.state.direction = dir;
+      actor.path = [];
+      actor.sprite.setVelocity(0, 0);
+      this.setActorTexture(actor, key, false);
+      return true;
+    }
+    return false;
   }
 
   /** 这个贴图是不是走路帧 (走路帧要乘 WALK_DISPLAY_SCALE 补偿)。 */
@@ -3439,8 +3587,38 @@ export class RoomScene extends Phaser.Scene {
 
   placeActorAtFurnitureAction(actor, entry) {
     const active = actor.activeFurnitureAction;
+    if (!active) return false;
+    // 2026-12-15: 摆位算法抽到 actionPlacementFor —— 「在屋里调」的预览要用同一套,
+    //   不然用户照着预览拖, AI 真正上床时就不是那个位置 (见 charAdjustActionPlacement)。
+    const place = this.actionPlacementFor(actor, entry, active);
+    if (!place) return false;
+    // 2026-12-14: 这张动作图自己调过的大小
+    const layoutScale = this.textureLayoutFor(place.textureKey).scale;
+    actor.sprite.setTexture(place.textureKey).setScale(place.scale * layoutScale).clearTint().setVisible(true);
+    this.setActorPosition(actor, place.x, place.y);
+    // 2026-12-15: 贴图落位后把物理体也带过去 (为什么必须做见 detachActorFromWorldBounds 的注释)。
+    this.detachActorFromWorldBounds(actor);
+    actor.actionDepth = this.actionDepthFor(entry, active.interaction, active.depthOffset);
+    actor.label.setVisible(false);
+    actor.actionBadge.setVisible(false);
+    this.syncActorDecorations(actor);
+    return true;
+  }
+
+  /**
+   * 角色在某件家具的槽位上摆成动作姿势时, 会落在哪 + 显示多大 (2026-12-15)。
+   *
+   * 【为什么要抽出来】
+   *   真的摆上去 (placeActorAtFurnitureAction) 和「在屋里调」给预览找基准
+   *   必须是【同一套算法】—— 不然用户照着预览拖, AI 真正上床时就不是那个位置。
+   *
+   * ⚠️ 摆位规则一个字都没改, 只是搬到了这里:
+   *   坐在地上 vs 坐在有高度的家具上 (2026-10-12 那条判定)、
+   *   宠物缺图时的兜底、free 姿势走原图像素 —— 都原样保留。
+   */
+  actionPlacementFor(actor, entry, active, options = {}) {
     let definition = ACTION_POSES[active?.interaction];
-    if (!active || !definition) return false;
+    if (!active || !definition) return null;
     const scale = Number(active.scale) || Number(entry.state.actionScale) || 1;
     // 🔴 2026-10-12 用户指出: 坐在地上和坐在有高度的家具上不是同一个姿势。
     // 贴在地板层 (地毯) 上时人是直接坐地上的, 用 sit 会看起来像悬在半空的椅子姿势。
@@ -3459,35 +3637,181 @@ export class RoomScene extends Phaser.Scene {
     }
     const frame = definition.pose === "work" ? actor.actionFrame : null;
     const textureKey = this.characterActionTextureKey(actor.state.id, pose, frame);
-    // 2026-12-14: 这张动作图自己调过的大小
-    const layoutScale = this.textureLayoutFor(textureKey).scale;
+    const anchor = active.anchor || entry.state.actionAnchors?.[active.interaction];
+    if (!anchor) return null;
     const target = {
-      x: entry.state.position.x + active.anchor.x,
-      y: entry.state.position.y + active.anchor.y,
+      x: entry.state.position.x + anchor.x,
+      y: entry.state.position.y + anchor.y,
     };
-    actor.sprite.setTexture(textureKey).setScale(scale * layoutScale).clearTint().setVisible(true);
-    if (definition.free) {
-      // 「原图尺寸」姿势: 贴图按【原始像素】画, 不套 canvases/anchors 约定。
-      // 锚点 = 图片底边中点 (角色脚下), 因为 sprite 的 origin 是 (0.5, 1)。
-      // 素材以后是用户上传的原图, 尺寸/比例每次都不同, 所以位置和大小全靠摆位工具拖。
-      this.setActorPosition(actor, target.x, target.y);
-    } else {
+    let x = target.x;
+    let y = target.y;
+    if (!definition.free) {
       // 老约定: 仓库里按 character-pack 规格切好的统一画布 (192x280 等) + 固定锚点。
       const canvas = this.characterPack.canvases[definition.canvas].size;
-      const anchor = this.characterPack.anchors[definition.anchor];
-      this.setActorPosition(
-        actor,
-        target.x + (canvas[0] / 2 - anchor.x) * scale,
-        target.y + (canvas[1] - anchor.y) * scale,
-      );
+      const anchorSpec = this.characterPack.anchors[definition.anchor];
+      x = target.x + (canvas[0] / 2 - anchorSpec.x) * scale;
+      y = target.y + (canvas[1] - anchorSpec.y) * scale;
     }
-    // 2026-12-15: 贴图落位后把物理体也带过去 (为什么必须做见 detachActorFromWorldBounds 的注释)。
-    this.detachActorFromWorldBounds(actor);
-    actor.actionDepth = this.actionDepthFor(entry, active.interaction, active.depthOffset);
-    actor.label.setVisible(false);
-    actor.actionBadge.setVisible(false);
-    this.syncActorDecorations(actor);
-    return true;
+    // 「原图尺寸」姿势 (free): 贴图按【原始像素】画, 不套 canvases/anchors 约定。
+    //   锚点 = 图片底边中点 (角色脚下), 因为 sprite 的 origin 是 (0.5, 1)。
+    //   素材以后是用户上传的原图, 尺寸/比例每次都不同, 所以位置和大小全靠摆位工具拖。
+    const natural = this.actionPoseNaturalSize(pose, definition, options.naturalW, options.naturalH, textureKey);
+    return {
+      x,
+      y,
+      scale,
+      pose,
+      textureKey,
+      definition,
+      // 显示大小 = 贴图自然尺寸 × 槽位倍数 (真正摆上去时就是这个大小)
+      worldW: natural.w * scale,
+      worldH: natural.h * scale,
+    };
+  }
+
+  /**
+   * 这张动作图的自然尺寸 (标准姿势 = 画布尺寸; 原图尺寸姿势 = 贴图自己的像素)。
+   *
+   * ⚠️ 原图尺寸姿势 (free: 做饭/坐吧台/泡澡/搓泡泡) 的图是用户上传的原图,
+   *   尺寸每次都不同, 没有固定值 —— 得从屋里那张贴图本身取,
+   *   才跟 placeActorAtFurnitureAction 摆出来的尺寸一致。
+   */
+  actionPoseNaturalSize(pose, definition, naturalW, naturalH, textureKey = null) {
+    if (!definition.free) {
+      const canvasName = this.characterPack?.actionCanvases?.[pose];
+      const c = canvasName && canvasName !== "free" ? this.characterPack?.canvases?.[canvasName] : null;
+      if (c && Array.isArray(c.size)) return { w: c.size[0], h: c.size[1] };
+    }
+    // 原图尺寸姿势 → 先问屋里那张贴图
+    if (textureKey) {
+      try {
+        const tex = this.textures?.get?.(textureKey);
+        const src = tex && tex.getSourceImage ? tex.getSourceImage() : null;
+        if (src && src.width && src.height) return { w: src.width, h: src.height };
+      } catch (e) { /* ignore */ }
+    }
+    if (naturalW && naturalH) return { w: naturalW, h: naturalH };
+    return { w: CHARACTER_FRAME_WIDTH, h: CHARACTER_FRAME_HEIGHT };
+  }
+
+  /**
+   * 「在屋里调」调动作图时, 这张图真正会出现在哪 (2026-12-15)。
+   *
+   * 【为什么必须有】
+   *   动作图是【摆在床/沙发上】的, 基准以前取的是【角色站着的脚边】——
+   *   用户照着站着的预览拖出来的偏移, 等 AI 上床时就把床上那张图挪到别处去了
+   *   (用户原话「调整过后的休息应该出现啊, 但就是消失了」)。
+   *
+   * @returns {{known:boolean,x:number,y:number,worldW:number,worldH:number,scale:number,note:string}}
+   *   known=false → 这间房里摆不下这个姿势 (比如床在卧室, 而现在在客厅)
+   *   → 位置由家具决定, 只能改大小 (见 charAdjustBaseline 的 offsetAllowed)。
+   */
+  charAdjustActionPlacement(roleId, pose, naturalW, naturalH) {
+    const unknown = { known: false, x: 0, y: 0, worldW: 0, worldH: 0, scale: 1, note: "位置由床/沙发决定" };
+
+    // ① 这个角色现在就在某件家具上做动作 → 用它那个槽位 (位置最准)
+    const actor = this.actors.get(roleId);
+    if (actor && actor.activeFurnitureAction) {
+      const entry = this.furniture.get(actor.activeFurnitureAction.furnitureId);
+      if (entry) {
+        const place = this.actionPlacementFor(actor, entry, actor.activeFurnitureAction, { naturalW, naturalH });
+        if (place && (!pose || place.pose === pose)) {
+          return { known: true, x: place.x, y: place.y, worldW: place.worldW, worldH: place.worldH, scale: place.scale, note: "" };
+        }
+      }
+    }
+
+    // ② 当前这间房里有能摆这个姿势的家具 → 用那个槽位
+    for (const entry of this.furniture.values()) {
+      const found = this.findActionSlot(entry, roleId, pose);
+      if (!found) continue;
+      const place = this.actionSlotPlacement(entry, found, naturalW, naturalH, roleId);
+      if (place) return { known: true, ...place, note: "" };
+    }
+
+    // ③ 这间房里没有 → 去别的房间找同款槽位, 只借它的【倍数】
+    //    (位置不能跨房间用, 但「100% = 原样大小」要知道倍数)
+    const scale = this.actionSlotScaleElsewhere(roleId, pose);
+    if (scale > 0) unknown.scale = scale;
+    return unknown;
+  }
+
+  /** 这件家具上有没有能摆这个角色这个姿势的槽位。 */
+  findActionSlot(entry, roleId, pose) {
+    const slotsByInteraction = entry.state.interactionSlots || {};
+    for (const interaction of Object.keys(slotsByInteraction)) {
+      const definition = ACTION_POSES[interaction];
+      if (!definition) continue;
+      const onFloorLayer = entry.state.layers?.some((layer) => layer.role === "floor");
+      let usePose = definition.pose;
+      if (definition.pose === "sit" && onFloorLayer) usePose = "sit_floor";
+      if (pose && usePose !== pose) continue;
+      const list = slotsByInteraction[interaction] || [];
+      const slot = list.find((s) => (s.actorIds || []).includes(roleId)) || list[0];
+      if (!slot) continue;
+      const anchor = slot.anchor || entry.state.actionAnchors?.[interaction];
+      if (!anchor) continue;
+      return { interaction, slot, usePose, definition };
+    }
+    return null;
+  }
+
+  /** 槽位上的摆位 (位置 + 大小), 跟 actionPlacementFor 同一套算法。 */
+  actionSlotPlacement(entry, found, naturalW, naturalH, roleId) {
+    const { interaction, slot, usePose, definition } = found;
+    const anchor = slot.anchor || entry.state.actionAnchors?.[interaction];
+    const scale = Number(slot.scale) || Number(entry.state.actionScale) || 1;
+    const target = { x: entry.state.position.x + anchor.x, y: entry.state.position.y + anchor.y };
+    let x = target.x;
+    let y = target.y;
+    if (!definition.free) {
+      const canvas = this.characterPack.canvases[definition.canvas]?.size;
+      const anchorSpec = this.characterPack.anchors[definition.anchor];
+      if (canvas && anchorSpec) {
+        x = target.x + (canvas[0] / 2 - anchorSpec.x) * scale;
+        y = target.y + (canvas[1] - anchorSpec.y) * scale;
+      }
+    }
+    const textureKey = this.characterActionTextureKey(roleId, usePose, null);
+    const natural = this.actionPoseNaturalSize(usePose, definition, naturalW, naturalH, textureKey);
+    return {
+      x,
+      y,
+      scale,
+      pose: usePose,
+      worldW: natural.w * scale,
+      worldH: natural.h * scale,
+    };
+  }
+
+  /** 别的房间里同款槽位的倍数 (只借大小, 位置不能跨房间用)。 */
+  actionSlotScaleElsewhere(roleId, pose) {
+    const rooms = this.roomBundle?.rooms || [];
+    for (const room of rooms) {
+      const roomId = room.roomId;
+      if (!roomId || roomId === this.currentRoomId) continue;
+      let state = null;
+      try { state = this.cache?.json?.get(`room-${roomId}-initial`); } catch (e) { state = null; }
+      if (!state) continue;
+      const list = state.furniture || [];
+      for (const item of list) {
+        const slotsByInteraction = item.interactionSlots || {};
+        for (const interaction of Object.keys(slotsByInteraction)) {
+          const definition = ACTION_POSES[interaction];
+          if (!definition) continue;
+          const onFloorLayer = item.layers?.some((layer) => layer.role === "floor");
+          let usePose = definition.pose;
+          if (definition.pose === "sit" && onFloorLayer) usePose = "sit_floor";
+          if (pose && usePose !== pose) continue;
+          const slotList = slotsByInteraction[interaction] || [];
+          const slot = slotList.find((s) => (s.actorIds || []).includes(roleId)) || slotList[0];
+          if (!slot) continue;
+          const scale = Number(slot.scale) || Number(item.actionScale) || 1;
+          if (scale > 0) return scale;
+        }
+      }
+    }
+    return 0;
   }
 
   refreshFurnitureActionVisual(furnitureId) {
