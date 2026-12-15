@@ -607,42 +607,29 @@ async function startRoom() {
    *   png 体积大 5~10 倍; jpeg 0.55 肉眼看不出差别, 但体积小一个量级。
    */
   /**
-   * 「在屋里调」(2026-12-14): 宿主让小屋把某个角色摆出来, 等用户调完。
+   * 「在屋里调」(2026-12-14 重做): 宿主让小屋把【那一张图】贴出来, 等用户调完。
    *
    * 【为什么在这儿等】
    *   调整是【人机交互】—— 用户要拖半天, 所以不能立刻回包,
-   *   得等他点【完成】/【取消】。场景那边调完会派一个 room:char-adjust-done 事件。
+   *   得等他点【完成】/【取消】。
+   *
+   * 【活儿谁干】room/room-char-adjust.js —— 一个浮在画面上的 DOM 图层,
+   *   照抄家庭影院 (modules/cinema-room.js) 那套: 单指拖动 (pointer) +
+   *   双指捏合 (touch) 两路并存, 再加一条缩放滑条。
+   *   场景那边 (RoomScene) 只提供「这张图该多大 / 该贴哪 / 调完怎么套回去」。
    */
   globalThis.__roomCharAdjust = function (cmd) {
-    var scene = globalThis.__roomScene;
-    if (!scene || typeof scene.charAdjustStart !== 'function') {
-      return Promise.resolve({ ok: false, error: 'room_scene_not_ready' });
+    var adjust = globalThis.RoomCharAdjust;
+    if (!adjust || typeof adjust.start !== 'function') {
+      return Promise.resolve({ ok: false, error: 'char_adjust_unsupported' });
     }
-    return new Promise(function (resolve) {
-      var settled = false;
-      function onDone(event) {
-        var detail = (event && event.detail) || {};
-        if (settled) return;
-        settled = true;
-        window.removeEventListener('room:char-adjust-done', onDone);
-        if (!detail.commit) {
-          resolve({ ok: false, error: 'cancelled' });
-          return;
-        }
-        resolve({ ok: true, layout: detail.layout || null });
-      }
-      window.addEventListener('room:char-adjust-done', onDone);
-      var started = scene.charAdjustStart({
-        role: cmd && cmd.role,
-        path: cmd && cmd.path,
-        pose: cmd && cmd.pose,
-        label: cmd && cmd.label,
-      });
-      if (!started || started.ok !== true) {
-        settled = true;
-        window.removeEventListener('room:char-adjust-done', onDone);
-        resolve({ ok: false, error: (started && started.error) || 'char_adjust_failed' });
-      }
+    return Promise.resolve(adjust.start({
+      role: cmd && cmd.role,
+      path: cmd && cmd.path,
+      pose: (cmd && cmd.pose) || null,
+      label: (cmd && cmd.label) || '',
+    })).then(function (r) {
+      return r && r.ok ? r : { ok: false, error: (r && r.error) || 'char_adjust_failed' };
     });
   };
 

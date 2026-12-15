@@ -3716,7 +3716,39 @@
 //     room-host.js 0.4.2→0.4.3、room-character.css 0.1.1→0.1.2、
 //     embed-bridge.js 0.5.2→0.5.3、sandbox store 0.2.2→0.2.3、
 //     main.js pose75→pose76、RoomScene.js pose73→pose74、room.css pose10→pose11。
-const CACHE_VERSION = 'v0.2.229.0';
+// 2026-12-14 v0.2.230.0 —— 「在屋里调」重做: 照抄家庭影院那套拖动 + 加缩放滑条
+//   用户真机实测上一版 (原话):
+//     「点图片下方的在屋里调整, 又不临时把图贴出来」
+//     「还要调API让AI去做个动作」
+//     「必须两个手指才能拖动, 缩放就异常困难」
+//     「我有一个图试了一晚上也没缩放动」
+//     「那个家庭影院的拖动缩放那么灵活的, 你照那个抄不行吗」
+//   三个真问题, 三个真修法:
+//   ① 图没贴出来
+//      上一版拿【屋里那个角色】当参照, 而屋里启动时只从 IndexedDB 读一次图 ——
+//      用户后来才传的那张屋里根本没有 → 贴图 key 反查不到 → 屏幕上什么都没有。
+//      这一版新开 room-sandbox/room/room-char-adjust.js: 把【用户上传的那张图】
+//      直接从 IndexedDB 读出来, 贴成一层浮在画面上的 DOM 图层 —— 跟屋里贴图在不在无关。
+//   ② 还要 AI 去做个动作
+//      上一版得「把角色摆到能摆这个姿势的家具上」才看得到图。
+//      这一版不碰家具、不调 API、不等动作 —— 图直接浮在画面上。
+//   ③ 缩放太难
+//      上一版只有双指捏合, 手大一点就捏不动。
+//      这一版照抄影院 (modules/cinema-room.js 的 bindCharGestures):
+//      单指拖动走 pointer 事件 + 双指捏合走 touch 事件 (两路并存),
+//      **再加一条缩放滑条** —— 单手也能精调。
+//   · 新增 room-sandbox/room/room-char-adjust.js (DOM 图层 + 两路手势 + 滑条 + 提示条)
+//   · RoomScene.js: 旧的 charAdjustStart/Pointer*/SetScale/SetOffset/Stop/Finish/Reset
+//     整块换成三件事 —— charAdjustWorldSize (这张图该多大) / charAdjustBaseline (该贴哪)
+//     / charAdjustApply (调完怎么套回去); 调整时 Phaser 输入不再抢手指。
+//   · 沙盒 store: 加 readFrame(path) —— 「在屋里调」回库取用户上传的那张图。
+//   · main.js: __roomCharAdjust 改成委托给新模块 (原来是等 room:char-adjust-done 事件)。
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html / room-char-adjust.js /
+//     room-character-store.js / main.js / room.css / RoomScene.js 都在预缓存清单里。
+//   ?v= bump: 沙盒 room-character-store.js 0.2.3→0.2.4、room-char-adjust.js 新增 0.1.0、
+//     main.js pose76→pose77、room.css pose11→pose12; 宿主 room-host.js 的
+//     SANDBOX_URL 0.1.0→0.1.1。
+const CACHE_VERSION = 'v0.2.230.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -3906,6 +3938,8 @@ const URLS_TO_CACHE = [
   './modules/room-character-ui.js',
   './css/room-character.css',
   './room-sandbox/room/room-character-store.js',
+  // 2026-12-14: 「在屋里调」的新模块 (DOM 图层 + 影院那套手势 + 缩放滑条)
+  './room-sandbox/room/room-char-adjust.js',
   './room-sandbox/room/room.css',
   './room-sandbox/vendor/phaser/phaser.min.js',
   './room-sandbox/room/data/bundle.json',

@@ -257,6 +257,8 @@ button {
 }
 
 .room-game {
+  /* 2026-12-14: 「在屋里调」那层图挂在 #room-game 里 → 必须是定位参照 */
+  position: relative;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -743,21 +745,60 @@ button {
 }
 
 
-/* ---- 调整模式的提示条 (2026-12-14: 「在屋里调」) ---- */
+/* ---- 「在屋里调」(2026-12-14 重做) ---------------------------------
+   浮在画面上的那层图 + 底部提示条。
+   交互照抄家庭影院 (modules/cinema-room.js): 单指拖动 (pointer) +
+   双指捏合 (touch) 两路并存, 再加一条缩放滑条 —— 上一版只有双指捏合,
+   用户原话「必须两个手指才能拖动, 缩放就异常困难」。 */
+
+.room-char-adjust-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  /* 层本身不吃事件, 只有那张图吃 —— 别挡住屋里其它地方 */
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.room-char-adjust-layer[hidden] {
+  display: none;
+}
+
+.room-char-adjust-img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  pointer-events: auto;
+  /* 手指在这张图上乱划, 别让浏览器抢去滚动/缩放页面 */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  /* 描一圈淡边: 白底图也能一眼看出图框在哪 */
+  outline: 2px solid rgba(255, 198, 132, .9);
+  filter: drop-shadow(0 3px 10px rgba(0, 0, 0, .38));
+}
+
+.room-char-adjust-img.is-dragging {
+  outline-color: #ffb46b;
+}
+
 .room-char-adjust-bar {
   position: fixed;
   left: 50%;
   bottom: 16px;
   transform: translateX(-50%);
-  z-index: 40;
+  z-index: 2147483000;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-width: 92vw;
+  width: min(92vw, 460px);
   padding: 10px 14px;
   border-radius: 14px;
-  background: rgba(40, 28, 22, .84);
+  background: rgba(40, 28, 22, .88);
   color: #fff3e2;
   font-size: 13px;
   line-height: 1.4;
@@ -769,6 +810,38 @@ button {
   display: none;
 }
 
+.room-char-adjust-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.room-char-adjust-title {
+  flex: 0 0 auto;
+  max-width: 40%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+/* 缩放滑条 —— 单手也能调大小 (上一版只有双指捏合) */
+.room-char-adjust-range {
+  flex: 1 1 auto;
+  min-width: 90px;
+  height: 36px;
+  accent-color: #ffb46b;
+  touch-action: none;
+}
+
+.room-char-adjust-pct {
+  flex: 0 0 auto;
+  min-width: 48px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .room-char-adjust-actions {
   display: flex;
   gap: 8px;
@@ -778,7 +851,7 @@ button {
   font: inherit;
   font-size: 13px;
   line-height: 1.3;
-  padding: 7px 14px;
+  padding: 9px 16px;
   border-radius: 9px;
   border: 1px solid rgba(255, 240, 220, .55);
   background: transparent;

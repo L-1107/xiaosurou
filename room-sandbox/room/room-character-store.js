@@ -81,6 +81,24 @@
       .catch(function () { return []; });
   }
 
+  /**
+   * 读【某一张】用户换过的图 (2026-12-14: 「在屋里调」要用)。
+   *
+   * 【为什么单独加这个】
+   *   「在屋里调」要临时把【那张图】贴出来给用户拖 —— 但屋里启动时只把
+   *   IndexedDB 里的图换进角色包一次, 用户后来才传的那张屋里根本还没有。
+   *   所以调整的时候直接回库来拿, 不依赖屋里加载过什么。
+   *
+   * @param {string} path 贴图路径 (角色包里的那个)
+   * @returns {Promise<{path:string, blob:Blob}|null>}
+   */
+  function readFrame(path) {
+    if (!path) return Promise.resolve(null);
+    return tx(STORE_FRAMES, 'readonly', function (os) { return os.get(path); })
+      .then(function (rec) { return rec && rec.blob ? rec : null; })
+      .catch(function () { return null; });
+  }
+
   function readIdentity() {
     return tx(STORE_META, 'readonly', function (os) { return os.get(META_ID); })
       .then(function (rec) {
@@ -398,6 +416,8 @@
     readIdentity: readIdentity,
     // 2026-12-14: 单张图的 layout
     readSlotLayouts: readSlotLayouts,
+    // 2026-12-14: 「在屋里调」要临时贴出用户上传的那张图
+    readFrame: readFrame,
     pathMap: pathMap,
     normalizeIdentity: normalizeIdentity,
   };

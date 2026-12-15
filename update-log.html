@@ -166,6 +166,24 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 5.08 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.08</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">「在屋里调」重做：照抄家庭影院那套拖动缩放，还加了一条缩放滑条</div>
+        <ul class="item-list">
+          <li><strong>先说你上次卡在哪</strong> —— 你的原话是「<strong>点图片下方的在屋里调整，又不临时把图贴出来，还要调API让AI去做个动作，然后必须两个手指才能拖动，缩放就异常困难，我有一个图试了一晚上也没缩放动</strong>」。上一版三个毛病都改了。</li>
+          <li><strong>图这次真的会「贴出来」</strong> —— 以前是拿屋里那个角色当参照，<strong>而屋里启动时只把你上传的图读一次</strong>，你后来传的那张屋里根本没有，所以屏幕上什么都不出来。现在<strong>直接从你手机里的图库（IndexedDB）把你那张原图捞出来</strong>，贴成一层浮在画面上的图，<strong>跟屋里贴图在不在完全无关</strong>。</li>
+          <li><strong>不用等 AI 去做动作了</strong> —— 以前要「让他躺到床上 / 坐到沙发上」才看得到图，现在<strong>图直接浮在画面上</strong>，不碰家具、不调 API、不等动作。</li>
+          <li><strong>拖动缩放照抄家庭影院</strong> —— <strong>单指拖着它挪</strong>（pointer 事件）、<strong>双指捏合缩放</strong>（touch 事件）两路同时在，跟影院那套一模一样；<strong>另外加了一条缩放滑条</strong>，<strong>单手就能精调大小</strong>，不用两个手指硬捏。滑条右边实时显示百分比。</li>
+          <li><strong>底下还是那三个按钮</strong> —— 「<strong>还原</strong>」（回到刚进来时的样子）、「<strong>取消</strong>」（什么都不改）、「<strong>完成</strong>」（存下来，屋里立刻生效，下次进屋自动就是它自己的那份）。调完提示条上会留一句「调好了」。</li>
+        </ul>
+      </div>
+    </div>
+
     <!-- 5.07 版本 -->
     <div class="version-card">
       <div class="version-header">
