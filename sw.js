@@ -3767,7 +3767,14 @@
 //   ⚠️ CACHE_VERSION 必须 bump: study/initial-state.json / modules/room-host.js /
 //     room-sandbox/index.html / room-sandbox/room/main.js 都在预缓存清单里。
 //   ?v= bump: 沙盒 room/main.js pose77 → pose78; 宿主 room-host.js 0.4.3 → 0.4.4。
-const CACHE_VERSION = 'v0.2.231.0';
+// 2026-12-15 v0.2.232.0 —— 书桌放大三分之一 (用户:「感觉书桌小了, 再放大一点」「放大三分之一」)
+//   · 贴图 scale 0.28 → 0.3733 (×4/3): 303x277 px → 404x370 px
+//   · footprint x23 w19 → x21 w25 (占地跟着加宽, 否则贴图鼓出占地)
+//   · position 520 → 536 (中心右移 1 格: 加宽后的占地 x19..45 会压住
+//     糖糖的初始位 (20,80), 右移一格后占地 x21..45 刚好让开)
+//   ⚠️ CACHE_VERSION 必须 bump: study/initial-state.json 在预缓存清单里
+//     (v0.2.231.0 还没上线过, 但本机 SW 已经缓存了 0.28 那版, 不 bump 刷不出来)
+const CACHE_VERSION = 'v0.2.232.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
