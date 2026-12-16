@@ -4057,7 +4057,25 @@
 //   ?v= bump: index.html 里 room-character-store 0.1.7→0.1.8、room-character-ui 0.2.10→0.2.11、
 //         room-host 0.4.6→0.4.7。
 //   ⚠️ CACHE_VERSION 必须 bump: 这三个模块都在预缓存清单里 (URLS_TO_CACHE)。
-const CACHE_VERSION = 'v0.2.248.0';
+// v0.2.249.0 (2026-12-16): 修「宠物从卧室/浴室/书房去另一间房 → 1 毫秒瞬移」+ 按房间图逐跳走。
+//   线索: 用户原话「跟宠物说让它去哪间房, 它还是瞬移的, 一秒就不见了,
+//         至少在用户眼前走两步嘛」 + 「卧室到书房让它先去客厅再去书房不就完了」
+//   真因 (探针 _reports/probe_pet_travel_side_room.mjs 实测):
+//     房间图是【客厅做枢纽】—— 客厅有 4 扇门直达各侧房;
+//     侧房 (卧室/浴室/书房/花园) 只有【一扇回客厅】的门。
+//     travelPet → walkPetToDoor(target) 只找【当前房间里 to === target 的直达门】:
+//       · 客厅 → 任意房: 找得到 → 走到门口 (实测 6 秒, 位置变 66 次)
+//       · 卧室 → 书房:   找不到 → return false → 1 毫秒瞬移 (walked:false / 1ms)
+//   改法 (room-sandbox/room/RoomServiceClient.js):
+//     ① travelPet 按房间图逐跳走 (新增 petRoomPath: 按 initial-state.doors 求最短路):
+//        卧室 → 书房 = ['home', 'study'] —— 真的先到客厅, 再去书房。
+//        每一跳: 猫就在用户正看的那间房 → 先走到那扇门; 然后 record.room = 这一跳的房间。
+//     ② walkPetToDoor 找不到直达门时退一步走【回客厅那扇门】 (缓存缺失时的兜底)。
+//     客厅出发仍然是直达门, 一跳不变。
+//   ?v= bump: room/main.js 里 RoomServiceClient.js?v=store7→store9;
+//         room-sandbox/index.html 里 main.js?v=pose88→pose90。
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html 在预缓存清单里。
+const CACHE_VERSION = 'v0.2.249.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

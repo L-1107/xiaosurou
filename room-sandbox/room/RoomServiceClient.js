@@ -806,23 +806,78 @@ export class RoomServiceClient {
     const from = record.room;
     if (from === target) return { ok: true, moved: false, from, to: target, walked: false };
 
-    // 走到门口再换 (走不到就算了 —— 宁可瞬移, 也不能卡住不动)
-    const walked = await this.walkPetToDoor(target);
+    // 🔴 2026-12-16 第二版: 按房间图【逐跳】走。
+    //   用户原话: 「卧室到书房让它先去客厅再去书房不就完了」
+    //   房间图是【客厅做枢纽】: 卧室只有回客厅的门 → 卧室到书房 = 卧室 → 客厅 → 书房。
+    //   每一跳:
+    //     ① 猫就在用户正看的这间房 → 先走到那扇门 (看得见走路);
+    //     ② record.room 改成这一跳的房间 → applyState (中途真的经过客厅)。
+    //   客厅出发: hops = [target] → 一跳, 行为跟以前一样。
+    const hops = this.petRoomPath(from, target);
+    let walked = false;
+    for (const next of hops) {
+      // 只有猫就在眼前这间房时才演走路 (别的房间没有 actor, 演不了)
+      if (record.room === this.currentRoomId) {
+        if (await this.walkPetToDoor(next)) walked = true;
+      }
+      record.room = next;
+      // 这间房没记过落点 -> 用【种子位置】, 别删成空。
+      // (2026-12-14: 删成空的话 position 会变 null -> 宿主拿不到猫的坐标 ->
+      //  巡视/提示词里「猫在哪」就缺了。同 travelCompanion 那天修过的同一个坑。)
+      const seed = this.seedPositionFor(next, "pet");
+      if (seed) record.positions[next] = seed;
+      else delete record.positions[next];
+      record.active_furniture_id = null;
+      record.interaction = null;
+      record.slot_id = null;
+      this.scheduleSave();
+      // 只改宠物自己的房间, 不动用户视野 / 不动画面
+      this.applyState(this.buildSnapshot());
+    }
+    return { ok: true, moved: true, from, to: target, walked, hops };
+  }
 
-    record.room = target;
-    // 这间房没记过落点 -> 用【种子位置】, 别删成空。
-    // (2026-12-14: 删成空的话 position 会变 null -> 宿主拿不到猫的坐标 ->
-    //  巡视/提示词里「猫在哪」就缺了。同 travelCompanion 那天修过的同一个坑。)
-    const seed = this.seedPositionFor(target, "pet");
-    if (seed) record.positions[target] = seed;
-    else delete record.positions[target];
-    record.active_furniture_id = null;
-    record.interaction = null;
-    record.slot_id = null;
-    this.scheduleSave();
-    // 只改宠物自己的房间, 不动用户视野 / 不动画面
-    this.applyState(this.buildSnapshot());
-    return { ok: true, moved: true, from, to: target, walked };
+  /**
+   * 房间图最短路 (按每间房 initial-state.doors): 从 from 到 to 要经过哪几间房 (不含 from)。
+   *
+   * 例: petRoomPath('bedroom', 'study') → ['home', 'study']
+   *     (卧室只有回客厅的门, 所以必须先到客厅)
+   * 找不到路 / 缓存缺失 → 退化成 [to]。
+   */
+  petRoomPath(from, to) {
+    const scene = this.scene();
+    const cache = scene?.cache?.json;
+    const rooms = scene?.roomBundle?.rooms || [];
+    if (!cache || !rooms.length) return [to];
+    const adj = new Map();
+    for (const r of rooms) {
+      const init = cache.get(`room-${r.roomId}-initial`);
+      const doors = (init && Array.isArray(init.doors)) ? init.doors : [];
+      const out = [];
+      for (const d of doors) {
+        const t = d && (d.targetRoom ?? d.to);
+        if (t) out.push(String(t));
+      }
+      adj.set(String(r.roomId), out);
+    }
+    const start = String(from || "");
+    const goal = String(to || "");
+    if (!adj.has(start) || !adj.has(goal)) return [goal];
+    const prev = new Map([[start, null]]);
+    const queue = [start];
+    while (queue.length) {
+      const cur = queue.shift();
+      if (cur === goal) break;
+      for (const nb of adj.get(cur) || []) {
+        if (prev.has(nb)) continue;
+        prev.set(nb, cur);
+        queue.push(nb);
+      }
+    }
+    if (!prev.has(goal)) return [goal];
+    const path = [];
+    for (let at = goal; at && at !== start; at = prev.get(at)) path.unshift(at);
+    return path.length ? path : [goal];
   }
 
   /**
@@ -839,10 +894,21 @@ export class RoomServiceClient {
     const actor = scene?.actors?.get("pet");
     if (!actor) return false;
     const doors = scene.currentDoors || [];
+    const goesTo = (d, room) => (d?.targetRoom ?? d?.to ?? null) === room;
     let door = null;
     for (const d of doors) {
-      const to = d?.targetRoom ?? d?.to ?? null;
-      if (to === targetRoom) { door = d; break; }
+      if (goesTo(d, targetRoom)) { door = d; break; }
+    }
+    // 🔴 2026-12-16: 房间图是【客厅做枢纽】—— 客厅有 4 扇门直达各侧房;
+    //   侧房 (卧室/浴室/书房/花园) 只有【一扇回客厅】的门, 没有直达另一间侧房的门。
+    //   用户原话: 「跟宠物说让它去哪间房, 它还是瞬移的, 一秒就不见了,
+    //             至少在用户眼前走两步嘛」
+    //   → 以前找不到直达门就 return false = 1 毫秒瞬移
+    //     (探针实测: 卧室→书房 walked:false / 耗时 1ms)
+    //   → 现在退一步走【回客厅那扇门】: 它先在用户眼前走到门口, 再换房。
+    //   客厅出发仍然是直达门, 这条不变。
+    if (!door && scene.currentRoomId !== "home") {
+      door = doors.find((d) => goesTo(d, "home")) ?? null;
     }
     if (!door || !door.approach) return false;
     const x = Number(door.approach.x);
