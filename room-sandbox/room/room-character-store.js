@@ -183,6 +183,10 @@
       var duoUrl = URL.createObjectURL(rec.blob);
       urls.push(duoUrl);
       replaced += 1;
+      // 2026-12-16: 双人图的 blob URL 也要记进 pathMap (以前只记角色贴图的) ——
+      //   场景那边靠它反查「这张双人图是哪一张」, 才找得到用户调好的大小/位置。
+      //   (用户原话「双人睡觉图放大了, 还是小小的一张, 改了的状态没被用上」)
+      pathMap[duoUrl] = item.path;
       item.path = duoUrl;
     });
 

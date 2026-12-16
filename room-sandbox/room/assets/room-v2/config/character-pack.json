@@ -151,6 +151,7 @@
         "lying": { "width": 76, "height": 58, "bottom": 94 }
       },
       "_actionsNote": "2026-12-12 用户指正两轮之后定下来的真实对照 (我按六格图猜过两次, 都猜错了, 这次逐张看图的): sit.png=抬手打招呼(睁眼抬爪) / sit_floor.png=笑(闭眼微笑坐着) / rest.png=趴地上(趴着抬头) / sleep.png=睡觉(蜷着闭眼) / read.png=吃饭(爪子凑嘴边) / work-0.png=抬手打招呼(变体) / work-1.png=笑(变体)。所以 read 和 work 这两个【动作名】从 actions 里删掉了 —— 猫不会看书工作, 引擎的 actorSupportsInteraction 会因此拒绝让它上书房/工作台。那几张图还留在目录里: 吃饭(read.png)和抬手打招呼(sit.png / work-0.png)目前没有对应的家具交互可用 (屋里没有食盆这类「吃饭」的东西)。",
+      "_batheScrubNote": "2026-12-16 用户原话「给宠物的浴缸家具和浴室地垫单独弄两个交互槽位吧, 贴图用这两个, 浴缸用泡澡, 地垫用搓澡」。宠物以前没有泡澡/搓澡的贴图 → 引擎退到它自己的「坐」图 (fallbackActionDefinition) → 画面上是坐着的猫, 不是在泡澡。这两张是用户自己画的 (room-mcp-kit/local-assets/渺渺/泡澡.png、搓澡宠物.png)。两个姿势都是 free (原图尺寸通道) → 位置/大小由槽位的 anchor + scale 决定。",
       "_uploadHiddenNote": "2026-12-12: 宠物暂不开放「我的人物」上传页。原因: 上传页的自动缩放是【缩到填满画布】, 而宠物的体型是【画在画布里的小图】(内容只有 90px 高, 人在同一张画布里是 240px)。按填满画布缩, 传进来的猫会被撑成人大。要开这个页签, 得先给上传页加「内容框」概念 (画布里只占一小块的那部分)。",
       "outfits": {
         "default": {
@@ -187,7 +188,9 @@
               "sit": "room/assets/pet/actions/sit.png",
               "sit_floor": "room/assets/pet/actions/sit_floor.png",
               "rest": "room/assets/pet/actions/rest.png",
-              "sleep": "room/assets/pet/actions/sleep.png"
+              "sleep": "room/assets/pet/actions/sleep.png",
+              "bathe": "room/assets/pet/actions/bathe.png",
+              "scrub": "room/assets/pet/actions/scrub.png"
             }
           }
         }

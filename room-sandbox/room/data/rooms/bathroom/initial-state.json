@@ -131,15 +131,16 @@
           "bathe": [
 {
               "id": "petSlot",
+              "_note": "2026-12-16: 宠物有自己的泡澡贴图 (room/assets/pet/actions/bathe.png, 1254x1254 原图, free 姿势按原图像素画)。以前 anchor 照抄人的 bath-owner (-120,-50) → 宠物跟人画在同一位置; 现在挪到缸子【偏右】。scale 0.14 → 显示 175x175 世界像素 —— 缸内水面只占世界 y 473..548 (约 91px), 倍数大了整只猫会悬在缸沿上方 (人那张是「半身露在外面」, 猫这张是「泡在泡泡里」, 逻辑不一样)。现在泡泡堆底泡在水里 (底边 530), 猫头露出水面 (顶 368), 可见内容横向 1009..1162 正好在缸内水域里。",
               "anchor": {
-                "x": -120,
-                "y": -50
+                "x": 159,
+                "y": -170
               },
               "facing": "down",
               "actorIds": [
                 "pet"
               ],
-              "scale": 1.2,
+              "scale": 0.14,
               "depthOffset": 6
             }
           ]
@@ -277,15 +278,16 @@
           "scrub": [
 {
               "id": "petSlot",
+              "_note": "2026-12-16: 宠物有自己的搓澡贴图 (room/assets/pet/actions/scrub.png, 1254x1254 原图, free 姿势按原图像素画)。以前 anchor 照抄人的 scrub-owner (-138,-203) → 宠物跟人画在同一位置; 现在挪到地垫右边。scale 0.2 → 显示 251x251 世界像素。",
               "anchor": {
-                "x": -138,
-                "y": -203
+                "x": 169,
+                "y": -191
               },
               "facing": "down",
               "actorIds": [
                 "pet"
               ],
-              "scale": 1.2,
+              "scale": 0.2,
               "depthOffset": 6
             }
           ]

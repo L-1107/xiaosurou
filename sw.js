@@ -3903,7 +3903,93 @@
 //     embed-bridge.js 0.5.3→0.5.4; main.js 里 RoomScene.js pose78→pose79;
 //     index.html 里 room-host.js 0.4.5→0.4.6、room-character-store.js 0.1.6→0.1.7、
 //     room-character-ui.js 0.2.9→0.2.10。
-const CACHE_VERSION = 'v0.2.241.0';
+// v0.2.245.0 (2026-12-16): 修 v0.2.244.0 自己引入的坑 —— character-pack.json 里多出第 7 个「动作」。
+//   上一版往 pet.outfits.default.frames.actions 里塞了一条中文说明 _batheScrubNote ——
+//   但 frames.actions 的【每个键】都会被当成一个动作槽位:
+//     · modules/room-character-spec.js 的 buildSlots() → 素材页多出一格假槽位 (path = 说明文字)
+//     · room-sandbox/room/scenes/RoomScene.js:1356 → 引擎也多出一个假贴图 key
+//   → 素材页里宠物变成 7 张动作图; 给那格传图时 slotTarget() → ensureBuiltinSize()
+//     读不到「屋里内置那张」的尺寸 → 直接抛错 → 素材页崩。
+//   修法: 说明挪到角色级 (pet._batheScrubNote, 跟同文件里的 _actionsNote 同一层) —— 那里不会被扫。
+//   ?v= bump: room-sandbox/room/main.js 里 characterPack pose39→pose40;
+//         room-sandbox/index.html 里 main.js pose87→pose88。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/room/assets/room-v2/config/character-pack.json'
+//     './room-sandbox/room/main.js' './room-sandbox/index.html' 都在预缓存清单里。
+// v0.2.244.0 (2026-12-16): 宠物有了【自己的】泡澡图 / 搓澡图 (之前用的是它的「坐」图)。
+//   线索: 用户原话「给宠物的浴缸家具和浴室地垫单独弄两个交互槽位吧, 贴图用这两个,
+//          浴缸用泡澡, 地垫用搓澡」+ 给了两张源图
+//          (room-mcp-kit/local-assets/渺渺/泡澡.png、搓澡宠物.png, 各 1254x1254)。
+//   真因: 宠物的 character-pack 里只有 sit / sit_floor / rest / sleep 四张动作图
+//         → 它上浴缸/地垫时引擎走 fallbackActionDefinition → 退到它自己的「坐」图
+//         → 画面上是一只坐着的小猫, 不是在泡澡; 而且素材页里也没有这两格可调。
+//         另外那两个宠物槽位的 anchor 是照抄【人的第一个槽位】
+//         (bathe: (-120,-50) 同 bath-owner; scrub: (-138,-203) 同 scrub-owner)
+//         → 宠物跟人画在同一个位置。
+//   改法:
+//     ① character-pack.json: pet.outfits.default.frames.actions 加
+//          "bathe": "room/assets/pet/actions/bathe.png"
+//          "scrub": "room/assets/pet/actions/scrub.png"
+//        → 引擎不再 fallback, 宠物有自己的两张图; 素材页自动多出这两格 (能分别上传/分别调)。
+//     ② bathroom/initial-state.json: 两个宠物槽位挪到【不跟人重叠】的位置,
+//        scale 按新贴图重算 (bathe scale 0.14 → 175x175 世界像素, anchor (159,-170);
+//                            scrub  scale 0.2  → 251x251 世界像素, anchor (169,-191))。
+//        (人是「半身露在缸外」, 猫是「泡在泡泡里」, 两张图的尺寸逻辑不一样)
+//     ③ 两张新贴图 (各 1.3MB) 不进预缓存清单 —— 跟 room/assets/pet/ 其余贴图一个待遇,
+//        靠 fetch 拦截里的 '/room-sandbox/' 走 cache-first。
+//     ④ 沙盒加演示参数 ?demo=pet-bathe / ?demo=pet-scrub (只影响演示, 不改产品语义)。
+//   验收: 新探针 _reports/probe_pet_bath_slots.mjs (12/13; 唯一那条红是「人和猫的图
+//         外框重叠 79px」—— 透明像素算进去的, 实际画面上不重叠, 见截图)。
+//   ?v= bump: room-sandbox/room/main.js 里 RoomScene.js pose80→pose82、characterPack pose38→pose39;
+//         room-sandbox/index.html 里 main.js pose84→pose87、room-character-store.js 0.2.5→0.2.6;
+//         room-sandbox/room/scenes/RoomScene.js 里 initial-state.json v=18→20。
+// v0.2.243.0 (2026-12-16): 修「双人睡觉图调了不生效」+「有的图拖不动」。
+//   线索: 用户原话「那个双人睡觉图, 昨天我传了一张上去, 觉得有点小了, 就点在屋里调, 放大了, 位置也放好了,
+//         结果点了确定以后, 再让AI和我自己躺去睡觉, 还是小小的一张图, 改了的状态没被用上」
+//         +「单人图能保存上, 是双人图不能」
+//         +「宠物的图, 可以放大, 但有的能拖动, 有的不能, 卧室床上的宠物图能拖,
+//            浴室泡澡它没趴对地方, 我想换换又不能拖」
+//   真因① (双人图根本不读 slotLayouts): 双人图 (action-pack.json 的 duoActions) 画的时候
+//         直接用 definition.transform.scale/x/y, 压根不理用户存的大小/位置 → 放大了还是小小的一张。
+//         修法: placeDuoAtFurnitureAction / placeAnimatedDuoAction 两处都套上 duoLayout
+//               (= slotLayout(物理路径), scale 乘、位置加 dx/dy)。
+//   真因② (预览贴在角色脚边): 双人图在「我的人物」里 group='duo' → adjustInRoom 传的 pose=null
+//         → charAdjustBaseline 走「角色站着」那条分支 → 预览跟床上的位置毫无关系。
+//         修法: charAdjustBaseline 加双人图分支 = 家具位置 + transform;
+//               大小用贴图真实像素 (bed-sleep.png 237x415, 不是退化的 192x304)。
+//   真因③ (有的图不能拖): 动作图摆位定不下来时 (家具在别的房间) 直接 offsetAllowed=false 禁掉拖动,
+//         但偏移其实有用 (placeActorAtFurnitureAction → setActorPosition → layoutForActor 会把 dx/dy
+//         加在真实摆位上) → 现在也允许拖; 并且先自动切到那件家具所在的房间, 拖动才有意义。
+//   真因④ (预览大半在屏幕外, 拖都拖不动): 相机默认 centerOn(房间中心), 床在卧室最左边 (x=211)
+//         → 预览 rect.x = -75, 手指落在屏幕外 → 拖不动、点完成也存不下。
+//         修法: 新增 focusCharAdjustCamera() —— 对准【真实摆位】(不是被夹过的预览位置)。
+//   配套: room-sandbox/room/room-character-store.js 里 overrideFrames 把双人图的 blob URL 也记进
+//         pathMap (原来只记角色贴图的) → 场景能反查回「这张双人图是哪张」。
+//   验收: 新探针 _reports/probe_duo_and_drag.mjs —— 22/22 全绿;
+//         基线对照 (把 focusCharAdjustCamera 关掉) = 20/22 (拖动 + 保存两条红)。
+//   ?v= bump: room-sandbox/room/main.js 里 RoomScene.js pose79→pose80;
+//         room-sandbox/index.html 里 main.js pose83→pose84、room-character-store.js 0.2.4→0.2.5。
+// v0.2.242.0 (2026-12-16): 修「弱模型让屋里的人换个房间 → API 调用失败 + 毫无动静」。
+//   线索: 用户原话「进去不管是跟AI男娃说话还是宠物，让他们换个房间, 弱一点的模型就会出现这种报错,
+//         然后毫无动静，但换好一点的模型又能动, 以前没这情况, 宠物不太可能一直用好模型」。
+//   弹窗那一句是 "Attempted to assign to readonly property." —— 这是 Safari/iOS (JavaScriptCore) 的说法
+//   (MDN: const 重新赋值 → V8 "Assignment to constant variable." / Firefox "invalid assignment to const" /
+//    Safari "Attempted to assign to readonly property.") → 说明是【给 const 赋值】。
+//   真因 (本地复现 + CDP 抓堆栈确认): modules/ai-response.js 的 applyEmbeddedRoomActions():
+//       const execActions = [];        // 1729 行
+//       execActions = keptActions;     // 1757 行  ← 给 const 赋值 → TypeError
+//     → 异常顺着 parseAiResponse → triggerAiResponse 冒到最外层 catch
+//     → 弹「API 调用失败」, 而且【炸在小屋指令执行之前】→ 屋里的人纹丝不动 (毫无动静)
+//     → 只有【模型自己吐了 room_action】才会走到 1757 行 → 所以弱模型才炸, 强模型不炸。
+//   改法:
+//     ① execActions 改成 let, 并且用 filter 重新赋值 (不再给 const 赋值)
+//     ② applyEmbeddedRoomActions 外面包一层安全壳 —— 小屋指令坏了不许拖垮整条 AI 回复
+//     ③ 规则层 (「让他去哪」) 挪进 finally —— 上面哪一步炸了, 他照样走 (不依赖模型强弱)
+//     ④ parseAiResponse 调用点加兜底 —— 解析失败退回纯文本, 至少让用户看见 AI 说的话
+//   同一批还扫出【第二处】同类隐患: modules/ai-response.js 的 narratorInstruction
+//     (const 声明后又被赋值) —— 开了「旁白模式」的用户每条消息都会炸 → 也改成 let。
+//     (配套扫描器: _reports/scan_const_reassign.mjs —— 按作用域扫全仓「给 const 赋值」, 现在 0 处)
+//   ?v= bump: index.html 里 modules/ai-response.js 0.0.81 → 0.0.82。
+const CACHE_VERSION = 'v0.2.245.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

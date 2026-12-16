@@ -427,7 +427,7 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-15: 客厅吧凳 / 厨房橱柜 / 宠物窝的位置固定成用户摆好的那版 → v=16 破缓存
       // 2026-12-15: 客厅加「做饭」交互 (橱柜 interactions/interactionSlots) → v=17 破缓存
       // 2026-12-15: 客厅地图 walls 第 36..39 行补成墙 (可走区对齐地板线) + 4 个门 approach y 37->40 → v=18 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=18`);
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=20`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -1248,6 +1248,65 @@ export class RoomScene extends Phaser.Scene {
     return path ? this.slotLayout(path) : { scale: 1, dx: 0, dy: 0 };
   }
 
+  // ---------------------------------------------------------------- 双人图 (2026-12-16)
+  //
+  // 【为什么单独做一套】
+  //   双人图 (两个人同时用一件家具时换的那张合成图) 不在角色包里, 在 action-pack.json 的
+  //   duoActions 里 —— 它的位置是【家具位置 + transform】定的, 不是角色站着的脚边。
+  //   以前它:
+  //     · 画的时候完全不理 slotLayouts → 用户调的大小永远不生效 (「还是小小的一张」)
+  //     · 在「我的人物」里 pose 传 null → 预览贴在角色脚边 → 拖出来的位置跟床上的位置无关
+  //   → 用户原话: 「双人睡觉图… 放大了, 位置也放好了, 结果还是小小的一张图,
+  //                改了的状态没被用上」
+
+  /** 去掉 ?v= 的物理路径 (素材页里那张槽位的 path 就是这个)。 */
+  stripPathQuery(p) {
+    return String(p == null ? '' : p).split('?')[0];
+  }
+
+  /** 这条双人图的【物理路径】(用户传过图时路径已换成 blob URL, 要反查回来)。 */
+  duoPhysicalPath(definition) {
+    if (!definition) return '';
+    const store = globalThis.RoomCharacterStore;
+    const pm = store && typeof store.pathMap === 'function' ? store.pathMap() : {};
+    const original = pm[definition.path] || definition.path;
+    return this.stripPathQuery(original);
+  }
+
+  /** 这条路径是不是某张双人图? 是的话返回那条定义。 */
+  duoDefinitionForPath(path) {
+    const phys = this.stripPathQuery(path);
+    if (!phys) return null;
+    const list = this.actionPack?.duoActions || [];
+    for (const item of list) {
+      if (!item || typeof item.path !== 'string') continue;
+      if (this.duoPhysicalPath(item) === phys) return item;
+    }
+    return null;
+  }
+
+  /** 这张双人图自己调过的大小/位置。 */
+  duoLayoutFor(definition) {
+    return this.slotLayout(this.duoPhysicalPath(definition));
+  }
+
+  /**
+   * 这张双人图贴图的【真实像素】(屋里画出来那张, 2026-12-16)。
+   * charAdjustWorldSize 拿不到 naturalW/H 时会退到 CHARACTER_FRAME_WIDTH/HEIGHT
+   * (192x304), 跟 bed-sleep.png 的 237x415 对不上 → 预览大小跟屋里画出来的不一样。
+   */
+  duoNaturalSize(definition) {
+    const fallback = { w: CHARACTER_FRAME_WIDTH, h: CHARACTER_FRAME_HEIGHT };
+    if (!definition) return fallback;
+    try {
+      const duoKey = this.duoActionTextureKey(definition.furniture, definition.id);
+      const tex = this.textures?.get?.(duoKey);
+      const src = tex && tex.getSourceImage ? tex.getSourceImage() : null;
+      if (src && src.width && src.height) return { w: src.width, h: src.height };
+    } catch (e) { /* ignore */ }
+    return fallback;
+  }
+
   /** 角色【当前显示的那张图】的 layout。 */
   layoutForActor(actor) {
     return this.textureLayoutFor(actor?.sprite?.texture?.key);
@@ -1376,7 +1435,42 @@ export class RoomScene extends Phaser.Scene {
     let x = 0;
     let y = 0;
     let actionPlace = null;
-    if (pose) {
+    // 2026-12-16: 双人图 (两个人同时用一件家具时换的那张合成图) ——
+    //   它的位置是【家具位置 + action-pack 的 transform】定的, 不是角色站着的脚边。
+    //   以前这类槽位 pose 传的是 null → 走「站着」那条分支 → 预览贴在角色脚边,
+    //   用户拖出来的偏移跟床上的位置毫无关系 (而且双人图本来也不读 layout → 白调)。
+    const duoDef = this.duoDefinitionForPath(req && req.path);
+    if (duoDef) {
+      const t = duoDef.transform || {};
+      const baseScale = Number(t.scale) || 1;
+      // 大小用【屋里那张双人图贴图的真实像素】——
+      //   charAdjustWorldSize 没拿到 naturalW/H 时会退到 CHARACTER_FRAME_WIDTH/HEIGHT
+      //   (192x304), 跟 bed-sleep.png 的 237x415 对不上 → 预览大小跟屋里画出来的不一样。
+      const nat = this.duoNaturalSize(duoDef);
+      const natW = nat.w || size.w;
+      const natH = nat.h || size.h;
+      worldW = natW * baseScale * L.scale;
+      worldH = natH * baseScale * L.scale;
+      // 这件家具在当前这间房里吗? 在 → 位置就是真的
+      let fx = null;
+      let fy = null;
+      for (const entry of this.furniture.values()) {
+        if (entry.state && entry.state.asset === duoDef.furniture) {
+          fx = entry.state.position.x + (Number(t.x) || 0);
+          fy = entry.state.position.y + (Number(t.y) || 0);
+          break;
+        }
+      }
+      if (fx != null) {
+        x = fx + L.dx;
+        y = fy + L.dy;
+      } else {
+        // 这间房里没有这件家具 → 摆在画面中间 (偏移仍然是【相对真实位置】的微调)
+        const cam = this.cameras.main;
+        x = cam.midPoint.x + L.dx;
+        y = cam.midPoint.y + L.dy;
+      }
+    } else if (pose) {
       const place = this.charAdjustActionPlacement(
         req && req.role, pose, req && req.naturalW, req && req.naturalH,
       );
@@ -1387,7 +1481,12 @@ export class RoomScene extends Phaser.Scene {
         worldW = place.worldW * L.scale;
         worldH = place.worldH * L.scale;
       } else {
-        offsetAllowed = false;
+        // 2026-12-16: 摆位定不下来 (家具在别的房间) 时【也允许拖】。
+        //   以前这里直接禁掉 —— 但偏移其实是有用的:
+        //   placeActorAtFurnitureAction → setActorPosition → layoutForActor
+        //   会把 dx/dy 加在【真实摆位】上 → 拖一下就是相对真实位置的微调。
+        //   以前禁掉只是因为基准不准, 不是因为偏移没用。
+        //   (用户原话「浴室泡澡它没趴对地方, 我想换换又不能拖」)
         const scaleHint = place && place.scale ? place.scale : 1;
         worldW = size.w * scaleHint * L.scale;
         worldH = size.h * scaleHint * L.scale;
@@ -1442,7 +1541,9 @@ export class RoomScene extends Phaser.Scene {
     let dx = L.dx;
     let dy = L.dy;
     const actionPlaced = !!(pose && actionPlace && actionPlace.known);
-    if (!ignoreLayout && !actionPlaced && view && view.width > 0 && view.height > 0) {
+    // 2026-12-16: 双人图的位置也是家具定的 → 跟动作姿势一样不夹 (夹了就跟真实位置对不上)
+    const duoPlaced = !!duoDef;
+    if (!ignoreLayout && !actionPlaced && !duoPlaced && view && view.width > 0 && view.height > 0) {
       const MIN_VISIBLE = 0.25;
       const halfW = worldW / 2;
       const overlap = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c));
@@ -1499,8 +1600,10 @@ export class RoomScene extends Phaser.Scene {
       if (actor.activeFurnitureAction) {
         // 2026-12-15: 正在家具上做动作的 (比如躺在床上调「上床休息」那张) →
         //   重新摆一次, 立刻看到新的大小/位置 (以前直接跳过, 看着像没生效)。
-        const entry = this.furniture.get(actor.activeFurnitureAction.furnitureId);
-        if (entry) this.placeActorAtFurnitureAction(actor, entry);
+        // 2026-12-16: 改走 refreshFurnitureActionVisual —— 它认得出「这件家具上是双人图」
+        //   (双人的时候画面上画的是那张合成图, 不是角色自己的 sprite),
+        //   以前只 placeActorAtFurnitureAction → 双人图怎么调都不刷新。
+        this.refreshFurnitureActionVisual(actor.activeFurnitureAction.furnitureId);
         continue;
       }
       const key = actor.sprite && actor.sprite.texture && actor.sprite.texture.key;
@@ -1529,6 +1632,191 @@ export class RoomScene extends Phaser.Scene {
       n += 1;
     }
     return n;
+  }
+
+  /**
+   * 「在屋里调」某个动作图/双人图之前, 先把小屋切到【那件家具所在的房间】(2026-12-16)。
+   *
+   * 【为什么】用户原话: 「宠物的图… 浴室泡澡它没趴对地方, 我想换换又不能拖」。
+   *   动作图/双人图的位置是【家具】定的 —— 不在它那间房的时候, 预览只能摆个替身,
+   *   用户拖出来的偏移就是盲调 (以前干脆直接禁掉拖动, 用户更没法改)。
+   *   → 先切到那间房, 预览就落在真的浴缸/床上, 拖动才有意义。
+   *
+   * 【安全性】
+   *   切房只改【前端的画面】(角色的权威位置在宿主/后端那边, 不受影响);
+   *   调完宿主会把小屋收起来, 下次打开又回到原来的房间。
+   *
+   * @returns {Promise<string|null>} 切过去的房间 id (没切成返回 null)
+   */
+  async prepareCharAdjustRoom(req) {
+    const target = this.roomForCharAdjust(req);
+    if (!target) return null;
+    if (target === this.currentRoomId) {
+      // 已经在那间房了 → 照样把相机对准那件家具
+      this.focusCharAdjustCamera(req);
+      return target;
+    }
+    try {
+      this.switchRoom(target);
+    } catch (e) {
+      console.warn('[在屋里调] 切房失败:', e);
+      return null;
+    }
+    // 换房本身是同步的 (cleanupRoom + loadRoomData), 但家具贴图要等资源;
+    // 等家具真的建出来再返回 (最多 6 秒)。
+    for (let i = 0; i < 60; i += 1) {
+      if (this.currentRoomId === target && this.furniture && this.furniture.size > 0) {
+        // 2026-12-16: 相机对准那件家具 —— 切房后相机是 centerOn(房间中心),
+        //   床/浴缸可能在屏幕外 → 预览看不见也拖不动。
+        this.focusCharAdjustCamera(req);
+        return target;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (this.currentRoomId === target) {
+      this.focusCharAdjustCamera(req);
+      return target;
+    }
+    return null;
+  }
+
+  /**
+   * 「在屋里调」时, 把相机对准【那张图该待的地方】(2026-12-16)。
+   *
+   * 【为什么必须有】
+   *   相机默认 centerOn(房间中心), 而床在卧室【最左边】(x=211) →
+   *   预览图有一大半在屏幕外 (实测 rect.x = -95) →
+   *   用户看不见自己在调什么, 手指也落在屏幕外 → 拖都拖不动。
+   *   (探针里那两条「拖动无效 / 完成没存下」就是这么来的 —— 但对真用户也一样。)
+   *
+   * 【对准哪儿】
+   *   对准【真实摆位】: 双人图 = 家具位置 + action-pack 的 transform;
+   *   动作图 = 槽位 anchor 算出来的位置 (跟 placeActorAtFurnitureAction 同一套)。
+   *   ⚠ 不能用 charAdjustBaseline 的返回值 —— 那个可能被【可见性夹取】改过,
+   *   夹过的位置跟屋里真实摆位对不上, 对准它等于白对。
+   *   (双人图/动作图本来就不参与夹取, 但这里仍然自己算, 不依赖那条规则。)
+   */
+  focusCharAdjustCamera(req) {
+    const cam = this.cameras.main;
+    if (!cam || !req) return null;
+    const pose = req.pose || null;
+    const duoDef = this.duoDefinitionForPath(req.path);
+    let x = null;
+    let y = null;
+    let h = 0;
+    if (duoDef) {
+      // 双人图: 位置 = 家具位置 + transform (+ 用户调过的偏移)
+      const t = duoDef.transform || {};
+      const L = this.duoLayoutFor(duoDef);
+      for (const entry of this.furniture.values()) {
+        if (entry.state && entry.state.asset === duoDef.furniture) {
+          x = entry.state.position.x + (Number(t.x) || 0) + (L.dx || 0);
+          y = entry.state.position.y + (Number(t.y) || 0) + (L.dy || 0);
+          break;
+        }
+      }
+      const nat = this.duoNaturalSize(duoDef);
+      h = (nat.h || 0) * (Number(t.scale) || 1);
+    } else if (pose) {
+      // 动作图: 位置 = 槽位 anchor (跟屋里摆位同一套算法)
+      const place = this.charAdjustActionPlacement(req.role, pose, req.naturalW, req.naturalH);
+      if (place && place.known) {
+        const L = this.slotLayout(req.path);
+        x = place.x + (L.dx || 0);
+        y = place.y + (L.dy || 0);
+        h = place.worldH;
+      }
+    }
+    if (x == null || y == null) return null;
+    // 锚点是【底边中点】(sprite origin 0.5,1) → 对准图片中心, 整张图才在画面中间
+    cam.centerOn(x, y - h * 0.5);
+    cam.preRender();
+    this.publishCameraState();
+    return { x, y, h };
+  }
+
+  /** 这张动作图/双人图该待在哪间房 (家具在那间房)。 */
+  roomForCharAdjust(req) {
+    if (!req) return null;
+    // ① 双人图 → 按家具名找
+    const duoDef = this.duoDefinitionForPath(req.path);
+    if (duoDef) {
+      const room = this.roomWithFurnitureAsset(duoDef.furniture);
+      if (room) return room;
+    }
+    // ② 动作图 → 按「谁 + 什么姿势」找
+    const roleId = req.role || '';
+    const pose = req.pose || null;
+    if (roleId && pose) {
+      const room = this.roomWithActionSlot(roleId, pose);
+      if (room) return room;
+    }
+    return null;
+  }
+
+  /** 哪间房里有这件家具 (按 asset 名)。 */
+  roomWithFurnitureAsset(asset) {
+    if (!asset) return null;
+    const rooms = this.roomBundle?.rooms || [];
+    for (const room of rooms) {
+      const roomId = room.roomId;
+      if (!roomId) continue;
+      if (roomId === this.currentRoomId) {
+        for (const entry of this.furniture.values()) {
+          if (entry.state && entry.state.asset === asset) return roomId;
+        }
+        continue;
+      }
+      const state = this.cachedRoomState(roomId);
+      if (!state) continue;
+      for (const item of (state.furniture || [])) {
+        if (item && item.asset === asset) return roomId;
+      }
+    }
+    return null;
+  }
+
+  /** 哪间房里有「这个角色摆这个姿势」的槽位。 */
+  roomWithActionSlot(roleId, pose) {
+    const rooms = this.roomBundle?.rooms || [];
+    for (const room of rooms) {
+      const roomId = room.roomId;
+      if (!roomId) continue;
+      let furniture = [];
+      if (roomId === this.currentRoomId) {
+        for (const entry of this.furniture.values()) {
+          if (entry.state) furniture.push(entry.state);
+        }
+      } else {
+        const state = this.cachedRoomState(roomId);
+        furniture = (state && state.furniture) || [];
+      }
+      for (const item of furniture) {
+        // 2026-12-16: 宠物的槽位在 petSlots 里 → 两边合并着扫 (见 slotsForInteraction)
+        for (const interaction of this.interactionsOf(item)) {
+          const definition = ACTION_POSES[interaction];
+          if (!definition) continue;
+          const onFloorLayer = item.layers?.some((layer) => layer.role === "floor");
+          let usePose = definition.pose;
+          if (definition.pose === "sit" && onFloorLayer) usePose = "sit_floor";
+          if (pose && usePose !== pose) continue;
+          const slotList = this.slotsForInteraction(item, interaction);
+          const slot = slotList.find((s) => (s.actorIds || []).includes(roleId)) || slotList[0];
+          if (!slot) continue;
+          return roomId;
+        }
+      }
+    }
+    return null;
+  }
+
+  /** 别的房间的 initial-state (preload 缓存在 Phaser cache 里)。 */
+  cachedRoomState(roomId) {
+    try {
+      return this.cache?.json?.get(`room-${roomId}-initial`) || null;
+    } catch (e) {
+      return null;
+    }
   }
 
   /**
@@ -3526,12 +3814,16 @@ export class RoomScene extends Phaser.Scene {
     // 改成支持 transform.depthOffset 覆盖: 双人图按 sortY + 偏移 落层,
     // 偏移给够就浮到所有层之上。缺省 0 = 老行为 (地毯那张照旧, 不受影响)。
     const depthOffset = Number(definition.transform.depthOffset) || 0;
+    // 2026-12-16: 用户在「在屋里调」里调过这张双人图 → 套上。
+    //   以前双人图完全不理 slotLayouts → 放大了还是小小的一张 (用户原话)。
+    const duoLayout = this.duoLayoutFor(definition);
+    const duoScale = (Number(definition.transform.scale) || 1) * duoLayout.scale;
     entry.actionSprite
       .setPosition(
-        entry.state.position.x + definition.transform.x,
-        entry.state.position.y + definition.transform.y,
+        entry.state.position.x + (Number(definition.transform.x) || 0) + duoLayout.dx,
+        entry.state.position.y + (Number(definition.transform.y) || 0) + duoLayout.dy,
       )
-      .setScale(definition.transform.scale)
+      .setScale(duoScale)
       .setDepth(this.furnitureSortY(entry) + depthOffset)
       .setVisible(true);
     for (const actor of actors) {
@@ -3570,12 +3862,16 @@ export class RoomScene extends Phaser.Scene {
     // 不加这个每次刷新都会从头播, 动画永远停在第一帧。
     entry.actionSprite.play(animKey, true);
     const depthOffset = Number(definition.transform.depthOffset) || 0;
+    // 2026-12-16: 用户在「在屋里调」里调过这张双人图 → 套上。
+    //   以前双人图完全不理 slotLayouts → 放大了还是小小的一张 (用户原话)。
+    const duoLayout = this.duoLayoutFor(definition);
+    const duoScale = (Number(definition.transform.scale) || 1) * duoLayout.scale;
     entry.actionSprite
       .setPosition(
-        entry.state.position.x + definition.transform.x,
-        entry.state.position.y + definition.transform.y,
+        entry.state.position.x + (Number(definition.transform.x) || 0) + duoLayout.dx,
+        entry.state.position.y + (Number(definition.transform.y) || 0) + duoLayout.dy,
       )
-      .setScale(definition.transform.scale)
+      .setScale(duoScale)
       .setDepth(this.furnitureSortY(entry) + depthOffset)
       .setVisible(true);
     for (const actor of actors) {
@@ -3736,17 +4032,48 @@ export class RoomScene extends Phaser.Scene {
     return unknown;
   }
 
+  /**
+   * 这件家具上某个交互的【全部槽位】(人类的 + 宠物的合并) (2026-12-16)。
+   *
+   * ⚠ 宠物的槽位**分散在两个键里**: petSlots (浴缸泡澡 / 浴垫搓泡泡 / 床上睡 / 客厅沙发坐)
+   *   和 interactionSlots (卧室地毯坐 / 卧室床趴 / 客厅宠物窝趴 / 书房沙发坐)。
+   *   引擎摆位用的是【合并后的】(见 selectInteractionSlot),
+   *   但「在屋里调」找基准/找房间以前只扫 interactionSlots → 宠物的图:
+   *     · 基准落在【角色站的地方】, 不是它真趴的地方 (客厅沙发 / 宠物窝 / 浴缸)
+   *     · 自动切房一间房都找不到 (bathe / scrub 的宠物槽位全在 petSlots 里)
+   *   → 少一个字, 预览就跟真实摆位对不上 (用户原话「它没趴对地方」)。
+   *
+   * entry 可以传家具 entry (有 .state), 也可以直接传 state 本体。
+   */
+  slotsForInteraction(entry, interaction) {
+    const state = entry?.state || entry || null;
+    const list = [];
+    const human = state?.interactionSlots?.[interaction];
+    const pet = state?.petSlots?.[interaction];
+    if (Array.isArray(human)) list.push(...human);
+    if (Array.isArray(pet)) list.push(...pet);
+    return list;
+  }
+
+  /** 这件家具上【有哪些交互】(人类的 + 宠物的)。 */
+  interactionsOf(entry) {
+    const state = entry?.state || entry || null;
+    const out = new Set();
+    for (const key of Object.keys(state?.interactionSlots || {})) out.add(key);
+    for (const key of Object.keys(state?.petSlots || {})) out.add(key);
+    return Array.from(out);
+  }
+
   /** 这件家具上有没有能摆这个角色这个姿势的槽位。 */
   findActionSlot(entry, roleId, pose) {
-    const slotsByInteraction = entry.state.interactionSlots || {};
-    for (const interaction of Object.keys(slotsByInteraction)) {
+    for (const interaction of this.interactionsOf(entry)) {
       const definition = ACTION_POSES[interaction];
       if (!definition) continue;
       const onFloorLayer = entry.state.layers?.some((layer) => layer.role === "floor");
       let usePose = definition.pose;
       if (definition.pose === "sit" && onFloorLayer) usePose = "sit_floor";
       if (pose && usePose !== pose) continue;
-      const list = slotsByInteraction[interaction] || [];
+      const list = this.slotsForInteraction(entry, interaction);
       const slot = list.find((s) => (s.actorIds || []).includes(roleId)) || list[0];
       if (!slot) continue;
       const anchor = slot.anchor || entry.state.actionAnchors?.[interaction];
@@ -3795,15 +4122,14 @@ export class RoomScene extends Phaser.Scene {
       if (!state) continue;
       const list = state.furniture || [];
       for (const item of list) {
-        const slotsByInteraction = item.interactionSlots || {};
-        for (const interaction of Object.keys(slotsByInteraction)) {
+        for (const interaction of this.interactionsOf(item)) {
           const definition = ACTION_POSES[interaction];
           if (!definition) continue;
           const onFloorLayer = item.layers?.some((layer) => layer.role === "floor");
           let usePose = definition.pose;
           if (definition.pose === "sit" && onFloorLayer) usePose = "sit_floor";
           if (pose && usePose !== pose) continue;
-          const slotList = slotsByInteraction[interaction] || [];
+          const slotList = this.slotsForInteraction(item, interaction);
           const slot = slotList.find((s) => (s.actorIds || []).includes(roleId)) || slotList[0];
           if (!slot) continue;
           const scale = Number(slot.scale) || Number(item.actionScale) || 1;

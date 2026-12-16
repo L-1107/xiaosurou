@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose79";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose82";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store7";
 
 const Phaser = globalThis.Phaser;
@@ -47,7 +47,7 @@ const RUNTIME_CONFIG_URLS = {
   // 2026-10-27: 走路帧裁到每方向 3 帧 (两角色共 24 张), pack 里不再有 12 帧 → v=pose29
   // 2026-12-10: 新增「泡澡」动作 (bathe, 走 free 原图尺寸通道); owner=女娃 / companion=男娃 两张贴图 → v=pose32
   // 2026-12-12: 新增「宠物」角色 (渺渺) —— 16 张站走 + 7 张动作帧 -> v=pose35
-  characterPack: "room/assets/room-v2/config/character-pack.json?v=pose38",
+  characterPack: "room/assets/room-v2/config/character-pack.json?v=pose40",
   // 2026-10-13: 沙发双人图 transform.y。⚠️ 方向坑: position.y + transform.y, 负数=往上飞。
   // -35 → -40 → -50 → -110 全是越改越高(错), 现在 -20。往下要往 0 / 正数走。
   // 2026-10-15: 双人睡觉图 scale 1 -> 1.15, transform.y 16 -> 71 (下移 55)。-> v=pose27
@@ -627,14 +627,30 @@ async function startRoom() {
     if (!adjust || typeof adjust.start !== 'function') {
       return Promise.resolve({ ok: false, error: 'char_adjust_unsupported' });
     }
-    return Promise.resolve(adjust.start({
-      role: cmd && cmd.role,
-      path: cmd && cmd.path,
-      pose: (cmd && cmd.pose) || null,
-      label: (cmd && cmd.label) || '',
-    })).then(function (r) {
-      return r && r.ok ? r : { ok: false, error: (r && r.error) || 'char_adjust_failed' };
-    });
+    // 2026-12-16: 先把小屋切到【那件家具所在的房间】——
+    //   动作图/双人图的位置是家具定的, 不在那间房时预览只能摆个替身,
+    //   用户拖出来的偏移就是盲调 (用户原话「浴室泡澡它没趴对地方, 我想换换又不能拖」)。
+    var scene = globalThis.__roomScene;
+    var prep = (scene && typeof scene.prepareCharAdjustRoom === 'function')
+      ? scene.prepareCharAdjustRoom({
+        role: cmd && cmd.role,
+        path: cmd && cmd.path,
+        pose: (cmd && cmd.pose) || null,
+      })
+      : Promise.resolve(null);
+    return Promise.resolve(prep)
+      .catch(function () { return null; })
+      .then(function () {
+        return Promise.resolve(adjust.start({
+          role: cmd && cmd.role,
+          path: cmd && cmd.path,
+          pose: (cmd && cmd.pose) || null,
+          label: (cmd && cmd.label) || '',
+        }));
+      })
+      .then(function (r) {
+        return r && r.ok ? r : { ok: false, error: (r && r.error) || 'char_adjust_failed' };
+      });
   };
 
   /**
@@ -733,10 +749,31 @@ window.addEventListener("pagehide", () => roomService.close(), { once: true });
  */
 function applyDemoParam() {
   const demo = new URLSearchParams(window.location.search).get("demo");
-  if (demo !== "scrub-duo") return;
+  if (demo !== "scrub-duo" && demo !== "pet-bathe" && demo !== "pet-scrub") return;
   const scene = globalThis.__roomScene;
   if (!scene) return;
   const dispatch = () => {
+    // 2026-12-16: 宠物用自己那张图泡澡/搓澡 (之前它没有这两张图, 引擎退到「坐」图)。
+    //   只让【猫】上 —— 用户要看的是猫泡澡, 不是人的。
+    //   猫可能在别的房间 (它的权威记录在那儿) → 场景里根本没有这个 actor,
+    //   performInteraction 会直接 return false → 先把它送到浴室。
+    if (demo === "pet-bathe" || demo === "pet-scrub") {
+      const target = demo === "pet-bathe"
+        ? { furnitureId: "bathroom-bathtub-1", interaction: "bathe" }
+        : { furnitureId: "bathroom-bath-rug-1", interaction: "scrub" };
+      const client = globalThis.__roomServiceClient;
+      const sendPet = () => {
+        scene.performInteraction({ ...target, actorId: "pet" });
+      };
+      if (client && typeof client.travelPet === "function") {
+        Promise.resolve(client.travelPet("bathroom"))
+          .catch(() => {})
+          .then(() => { window.setTimeout(sendPet, 1500); });
+        return;
+      }
+      window.setTimeout(sendPet, 1500);
+      return;
+    }
     scene.performInteraction({
       furnitureId: "bathroom-bath-rug-1", interaction: "scrub", actorId: "owner",
     });

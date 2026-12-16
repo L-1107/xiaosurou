@@ -1651,6 +1651,27 @@ ${interjectionList}
   }
 
   /**
+   * applyEmbeddedRoomActions 的安全外壳 (2026-12-16)
+   *
+   * ⚠️ 这一层必须有: 里面任何一处抛异常, 都会顺着
+   *    parseAiResponse → triggerAiResponse 一路冒到最外层的 catch,
+   *    结果就是「API 调用失败」弹窗 + 整条回复丢失 + 屋里的人纹丝不动。
+   *    小屋指令只是「锦上添花」, 它坏了不该拖垮聊天本身。
+   */
+  function applyEmbeddedRoomActions(messages) {
+    try {
+      return applyEmbeddedRoomActionsInner(messages);
+    } catch (e) {
+      console.error('[小屋指令] 处理指令时出错 (已忽略, 不影响 AI 回复):', e);
+      if (!Array.isArray(messages)) return [];
+      // 兜底: 没处理掉的 room_action 别漏给用户看 (那是一串 JSON, 不是人话)
+      return messages.filter(function (m) {
+        return !(m && typeof m === 'object' && m.type === 'room_action');
+      });
+    }
+  }
+
+  /**
    * 把 AI 文本里【内嵌的小屋指令】提出来, 变成真的执行, 同时把原文剥干净。
    *
    * 【为什么需要】2026-12-07
@@ -1666,7 +1687,7 @@ ${interjectionList}
    *   (粉白气泡)。用户不在小屋里时不冒 —— 冒了也看不见, 那种情况下的话
    *   由 room-proactive.js 写进 330 聊天历史。
    */
-  function applyEmbeddedRoomActions(messages) {
+  function applyEmbeddedRoomActionsInner(messages) {
     if (!Array.isArray(messages) || messages.length === 0) return messages;
 
     const directive = (typeof window !== 'undefined') ? window.RoomActionDirective : null;
@@ -1726,7 +1747,13 @@ ${interjectionList}
     //   ② 如果这次回复里还带一个 say 指令, 它也会冒泡 → 连着冒两次,
     //      后一个把前一个顶掉。所以 say 的台词并进台词里, say 动作本身不再单独执行。
     const sayTexts = [];
-    const execActions = [];
+    // 🔴 2026-12-16: 原来是 const, 下面又要重新赋值 → TypeError
+    //   V8 (桌面): "Assignment to constant variable."
+    //   Safari/iOS: "Attempted to assign to readonly property."   ← 用户 2026-12-16 截图那一句
+    //   → 异常顺着 parseAiResponse → triggerAiResponse 冒到最外层 catch
+    //   → 弹「API 调用失败」, 而且【炸在小屋指令执行之前】→ 屋里的人纹丝不动 (毫无动静)
+    //   → 只有【模型自己吐了 room_action】才会走到那行 → 所以弱模型才炸, 强模型不炸
+    let execActions = [];
     for (const a of collected) {
       if (a && a.action === 'say') {
         if (a.text) sayTexts.push(String(a.text).trim());
@@ -1747,43 +1774,43 @@ ${interjectionList}
       }
     } catch (e) { userRoomCommand = null; }
 
-    // 规则接管了 → 模型这一轮自己发的 enter 就别重复执行 (免得两边打架)。
-    if (userRoomCommand && execActions.length) {
-      var keptActions = [];
-      for (var ea = 0; ea < execActions.length; ea++) {
-        if (execActions[ea] && execActions[ea].action === 'enter') continue;
-        keptActions.push(execActions[ea]);
+    try {
+      // 规则接管了 → 模型这一轮自己发的 enter 就别重复执行 (免得两边打架)。
+      //   ⚠️ 用 filter 重新赋值 —— 别再写 execActions = ... (const 会炸, 见上面注释)
+      if (userRoomCommand && execActions.length) {
+        execActions = execActions.filter(function (a) { return !(a && a.action === 'enter'); });
       }
-      execActions = keptActions;
-    }
 
-    if (execActions.length && typeof window.gardenRoomRunActions === 'function') {
-      try { window.gardenRoomRunActions(execActions); }
-      catch (e) { console.warn('[小屋指令] 执行失败:', e); }
-    }
+      if (execActions.length && typeof window.gardenRoomRunActions === 'function') {
+        try { window.gardenRoomRunActions(execActions); }
+        catch (e) { console.warn('[小屋指令] 执行失败:', e); }
+      }
 
-    // 台词同步冒泡 (只有用户正在小屋里时才真发出去;
-    // 气泡只显示摘要, 全文在聊天面板里 —— 见 room-host.js 的 speakInRoom)
-    if (typeof window.gardenRoomSpeak === 'function') {
-      const texts = [];
-      for (const msg of out) {
-        if (msg && (msg.type === 'text' || msg.type === 'voice_message')
-          && typeof msg.content === 'string' && msg.content.trim()) {
-          texts.push(msg.content.trim());
+      // 台词同步冒泡 (只有用户正在小屋里时才真发出去;
+      // 气泡只显示摘要, 全文在聊天面板里 —— 见 room-host.js 的 speakInRoom)
+      if (typeof window.gardenRoomSpeak === 'function') {
+        const texts = [];
+        for (const msg of out) {
+          if (msg && (msg.type === 'text' || msg.type === 'voice_message')
+            && typeof msg.content === 'string' && msg.content.trim()) {
+            texts.push(msg.content.trim());
+          }
+        }
+        for (const s of sayTexts) {
+          if (s && texts.indexOf(s) < 0) texts.push(s);
+        }
+        if (texts.length) {
+          try { window.gardenRoomSpeak(texts.join('\n')); } catch (e) { /* noop */ }
         }
       }
-      for (const s of sayTexts) {
-        if (s && texts.indexOf(s) < 0) texts.push(s);
+    } finally {
+      // 🔴 2026-12-14: 规则执行 (异步, 不 await) —— 【气泡先冒, 命令后走】。
+      //   顺序很重要: 反过来的话他先换房, 气泡就冒在空气里了 (宠物那条踩过)。
+      //   🔴 2026-12-16: 挪进 finally —— 上面哪一步炸了, 「让他去哪」照样要执行。
+      //     (弱模型这条路不能因为一个 JS 异常就彻底不动)
+      if (userRoomCommand && typeof window.gardenRoomRunCompanionRule === 'function') {
+        try { window.gardenRoomRunCompanionRule(); } catch (e) { /* ignore */ }
       }
-      if (texts.length) {
-        try { window.gardenRoomSpeak(texts.join('\n')); } catch (e) { /* noop */ }
-      }
-    }
-
-    // 🔴 2026-12-14: 规则执行 (异步, 不 await) —— 【气泡先冒, 命令后走】。
-    //   顺序很重要: 反过来的话他先换房, 气泡就冒在空气里了 (宠物那条踩过)。
-    if (userRoomCommand && typeof window.gardenRoomRunCompanionRule === 'function') {
-      try { window.gardenRoomRunCompanionRule(); } catch (e) { /* ignore */ }
     }
     return out;
   }
@@ -4629,7 +4656,9 @@ ${enabledEntries}
       - 尝试生成 15 个左右的音符。
     - 当你想表达强烈情感时，请积极使用此功能。 `;
           }
-          const narratorInstruction = '';
+          // 2026-12-16: was `const` but reassigned right below -> TypeError
+          // (Safari/iOS: "Attempted to assign to readonly property.") -> every message broke
+          let narratorInstruction = '';
           if (chat.settings.enableNarratorMode) {
             narratorInstruction = `
 # 【旁白模式开启 (必须执行)】
@@ -5588,13 +5617,23 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
       lastResponseTimestamps = [];
       chat.history = chat.history.filter(msg => !msg.isTemporary);
       const imageDirective = parseAiImageDirectiveText(aiResponseContent);
-      const messagesArray = imageDirective
-        ? [imageDirective]
-        : parseAiResponse(aiResponseContent).map(action =>
+      // 🔴 2026-12-16: 解析失败不许拖垮整轮回复 —— 退回纯文本,
+      //   至少让用户看见 AI 说的话 (以前直接抛到最外层 → 「API 调用失败」+ 毫无动静)
+      let messagesArray = [];
+      if (imageDirective) {
+        messagesArray = [imageDirective];
+      } else {
+        try {
+          messagesArray = parseAiResponse(aiResponseContent).map(action =>
             chat.settings.isOfflineMode && action.type === 'text'
               ? { ...action, type: 'offline_text' }
               : action
           );
+        } catch (parseErr) {
+          console.error('[AI] 回复解析失败, 退回纯文本显示:', parseErr);
+          messagesArray = [{ type: 'text', content: String(aiResponseContent || '') }];
+        }
+      }
 
       let consolidatedMessages = [];
       if (chat.settings.isOfflineMode) {
