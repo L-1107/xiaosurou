@@ -3271,6 +3271,8 @@
       // 🔴 2026-11-26: 沙盒里就地换 API 预设 (不退出影院)
       else if (d.type === 'cinema:needApiPresets') handleCinemaApiPresets();
       else if (d.type === 'cinema:switchApiPreset') handleCinemaSwitchApiPreset(d);
+      // 🔴 2026-12-16: 沙盒里就地开关「谷歌直连轮询」 (不退出影院)
+      else if (d.type === 'cinema:toggleGeminiPool') handleCinemaToggleGeminiPool(d);
       // 🔴 2026-10-28: 陪聊要最新的上下文 (外面聊天框的历史 + 长期记忆 + 提示词)。
       //   沙盒算不了这些 → 宿主算, 按 query 取 (向量记忆按 query 检索)。
       else if (d.type === 'cinema:needContext') {
@@ -3512,6 +3514,38 @@
             type: 'cinema:apiPresetSwitched',
             ok: okFlag,
             name: (res && res.name) || ''
+          }, '*');
+        } catch (e) { /* noop */ }
+      });
+    }
+
+    /**
+     * 沙盒里就地开关「谷歌直连轮询」 → 宿主真的去改
+     *
+     * ⚠️【必须作废 _mainApiCfg 再重推】
+     *   池开着的时候, 主槽位被强制改成【谷歌直连地址 + 池的模型】;
+     *   池关掉又变回用户自己选的渠道。
+     *   → 影院这份 _mainApiCfg 是缓存的, 不作废的话, 沙盒里的陪聊还在用
+     *     切之前的配置 (地址/模型/Key 全是旧的) → 等于白切。
+     */
+    function handleCinemaToggleGeminiPool(d) {
+      var want = d && typeof d.enabled === 'boolean' ? !!d.enabled : null;
+      var fb = window.FloatingBall;
+      if (!fb || typeof fb.setGeminiPoolEnabled !== 'function') return;
+      var next = (want === null) ? !fb.getGeminiPoolEnabled() : want;
+      Promise.resolve(fb.setGeminiPoolEnabled(next)).then(function (res) {
+        var okFlag = !!(res && res.ok);
+        if (okFlag) {
+          _mainApiCfg = null;
+          _mainApiCfgPromise = null;
+          pushMainApiConfig();
+        }
+        if (!frame) return;
+        try {
+          frame.contentWindow.postMessage({
+            type: 'cinema:geminiPoolToggled',
+            ok: okFlag,
+            enabled: !!(res && res.enabled)
           }, '*');
         } catch (e) { /* noop */ }
       });

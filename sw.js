@@ -3989,7 +3989,50 @@
 //     (const 声明后又被赋值) —— 开了「旁白模式」的用户每条消息都会炸 → 也改成 let。
 //     (配套扫描器: _reports/scan_const_reassign.mjs —— 按作用域扫全仓「给 const 赋值」, 现在 0 处)
 //   ?v= bump: index.html 里 modules/ai-response.js 0.0.81 → 0.0.82。
-const CACHE_VERSION = 'v0.2.245.0';
+// v0.2.246.0 (2026-12-16): 悬浮球里加「谷歌直连轮询」开关 —— 不用来回跑设置页了。
+//   用户原话: 「谷歌直连轮询时能用时不能用, 完了不能用又返回设置去关掉」
+//   → 以前试不中就得跑去设置页翻「启用 Key 池」那个开关, 用完再回来。
+//     现在悬浮球菜单里点一下就能开/关, 试完不用来回跑。
+//
+//   改法:
+//     ① modules/gemini-key-pool.js: 新增 setEnabled(on) ——
+//        存配置 + 作废池缓存 + 同步设置页那个 #gemini-pool-enabled 复选框 + 重画面板。
+//        (光写 localStorage 不够: 设置页的复选框和「生效范围」那段文字要跟着变,
+//         否则用户下次打开设置页看到的是老状态, 以为没生效。)
+//     ② modules/floating-ball.js: 菜单加「谷歌直连轮询」一项, 文案跟着当前状态走
+//        (开 → 「谷歌直连轮询 · 开」/ 关 → 「谷歌直连轮询 · 关」);
+//        导出 setGeminiPoolEnabled / getGeminiPoolEnabled 给沙盒用。
+//     ③ modules/companion-layer.js: 沙盒那份悬浮球也加同一项, 【就地】转发给宿主
+//        (不退出影院/读书屋 —— 正在影院里试的时候最需要这个开关, 踢出去就白试了)。
+//     ④ 三个沙盒宿主接住转发: cinema-room.js / reading-room.js / cove-walk-host.js。
+//        ⚠️ 影院/读书屋必须作废主 API 配置缓存 (_mainApiCfg / _apiCfg) 再重推 ——
+//           池开着时主槽位被强制改成【谷歌直连地址 + 池的模型】, 池关掉又变回
+//           用户自己选的渠道; 不作废的话沙盒里还在用切之前的旧配置, 等于白切。
+//   ⚠️ 不用刷新页面就生效: 主聊天每次发消息都现调 resolveApiSlotConfig('main')
+//      → getSlotKeyOverride() → loadConfig() 现读 localStorage;
+//      fetch 拦截器那边也是每次请求现 loadConfig()。
+//      → 开关一变, 下一条消息立刻换渠道。
+//   ?v= bump: floating-ball.js 0.0.43→0.0.44、gemini-key-pool.js 0.2.1→0.2.2、
+//              companion-layer.js 0.2.0→0.2.1 (三个沙盒页一起)、
+//              cinema-room.js 0.35.7→0.35.8、reading-room.js 0.1.12→0.1.13、
+//              cove-walk-host.js 0.1.13→0.1.14。
+//   ⚠️ CACHE_VERSION 必须 bump: 顶层 index.html 自己不带 ?v= 且 SW 对它 cache-first ——
+//     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
+//   新增回归: tests/floating-ball-pool-toggle.test.cjs。
+// v0.2.247.0 (2026-12-16): 悬浮球「谷歌直连轮询」开关 —— 收尾补一刀。
+//   ① modules/companion-layer.js: buildBallDom() 建完菜单 DOM 立刻刷一次文案
+//      (跟宿主 floating-ball.js 的 createFloatingBallDOM 对齐)。
+//      少了这一步: 用户先在设置页把池打开 → 再进影院 → 菜单还显示「关」
+//      → 用户以为没生效, 白点一下又把它关了。
+//   ② 初始菜单文案从「谷歌直连轮询」改成「谷歌直连轮询 · 关」:
+//      光有初始文案不够 —— DOM 建完会立刻被 refreshGeminiPoolLabel() 覆盖成真状态,
+//      但万一 refresh 没跑到 (比如沙盒里 localStorage 读不到), 至少文案格式跟开启时一致,
+//      不会出现「有的页面带状态有的不带」的样子。
+//   ?v= 再 bump 一次 (① ② 改了这两个文件):
+//      floating-ball.js 0.0.44→0.0.45、companion-layer.js 0.2.1→0.2.2 (三个沙盒页一起)。
+//   ⚠️ CACHE_VERSION 必须 bump: 顶层 index.html 自己不带 ?v= 且 SW 对它 cache-first ——
+//     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
+const CACHE_VERSION = 'v0.2.247.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

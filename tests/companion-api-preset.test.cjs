@@ -391,7 +391,12 @@ section('⑥ 版本号 + 样式');
   const cv = (cinema.match(/companion-layer\.js\?v=([\d.]+)/) || [])[1];
   const rv = (reading.match(/companion-layer\.js\?v=([\d.]+)/) || [])[1];
   check('两个沙盒的 companion-layer ?v= 一致', !!cv && cv === rv, 'cinema=' + cv + ' reading=' + rv);
-  check('companion-layer 已经 bump 到 0.2.0', cv === '0.2.0', 'v=' + cv);
+  // ⚠️ 只断言「不低于 0.2.0」, 不写死具体版本号 ——
+  //   每次给 companion-layer.js 改了东西都要 bump ?v=, 写死版本号的话
+  //   每次 bump 都会把这条测试弄红 (2026-12-16 就被这么坑了一次)。
+  check('companion-layer 已经 bump 到 0.2.0 以上',
+    !!cv && cv.split('.').map(Number).join() >= '0,2,0',
+    'v=' + cv);
 
   const cc = (cinema.match(/companion-layer\.css\?v=([\d.]+)/) || [])[1];
   const rc = (reading.match(/companion-layer\.css\?v=([\d.]+)/) || [])[1];

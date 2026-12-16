@@ -791,6 +791,26 @@
     });
   }
 
+  /**
+   * 沙盒里就地开关「谷歌直连轮询」 → 宿主真的去改
+   *
+   * ⚠️ 不用重推配置: 云中漫步这边 coveApiConfig() 每次发问都是现解析的,
+   *   不像影院那样缓存 _mainApiCfg —— 换完下一次发问自然就用上了。
+   */
+  function handleCoveToggleGeminiPool(d) {
+    var want = d && typeof d.enabled === 'boolean' ? !!d.enabled : null;
+    var fb = global.FloatingBall;
+    if (!fb || typeof fb.setGeminiPoolEnabled !== 'function') return;
+    var next = (want === null) ? !fb.getGeminiPoolEnabled() : want;
+    Promise.resolve(fb.setGeminiPoolEnabled(next)).then(function (res) {
+      postToFrame({
+        type: 'cove:geminiPoolToggled',
+        ok: !!(res && res.ok),
+        enabled: !!(res && res.enabled)
+      });
+    });
+  }
+
   // ---------------------------------------------------------------- 开 / 关
 
   function closeSandbox() {
@@ -848,6 +868,8 @@
       handleCoveApiPresets();
     } else if (d.type === 'cove:switchApiPreset') {
       handleCoveSwitchApiPreset(d);
+    } else if (d.type === 'cove:toggleGeminiPool') {
+      handleCoveToggleGeminiPool(d);
     } else if (d.type === 'cove:closed') {
       closeSandbox();
     }

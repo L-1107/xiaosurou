@@ -1090,11 +1090,51 @@
   };
 
   // ============================================================
+  // 受控开关 (2026-12-16 悬浮球「谷歌直连轮询」开关)
+  //
+  // 【为什么不能只写 localStorage 就完事】
+  //   设置页那个 #gemini-pool-enabled 复选框是在 UI.init() 里绑 change 的,
+  //   只在设置页被打开过的时候才绑得上。从悬浮球直接改 localStorage 的话:
+  //     ① 设置页那个复选框还是老状态 (显示跟实际不一致 → 用户以为没生效);
+  //     ② 设置页的「生效范围」那段说明文字不会跟着重画。
+  //   → 所以这里把三件事一起做: 存配置 / 同步复选框 / 重画面板。
+  //
+  // 【为什么关了不用刷新页面就生效】
+  //   主聊天每次发消息都现调 resolveApiSlotConfig('main') →
+  //   getSlotKeyOverride() → loadConfig() 现读 localStorage。
+  //   fetch 拦截器那边也是每次请求现 loadConfig()。
+  //   → 开关一变, 下一条消息立刻走新的渠道, 不需要重开页面。
+  // ============================================================
+  async function setEnabled(on) {
+    const next = !!on;
+    const cfg = saveConfig({ enabled: next });
+
+    // 设置页那个复选框 (页面可能没打开, 那就跳过)
+    const enabledEl = document.getElementById('gemini-pool-enabled');
+    if (enabledEl) enabledEl.checked = next;
+
+    // 设置页的「生效范围 / Key 状态 / 最近错误」重画一遍
+    // (面板元素不存在时 refresh() 自己会跳过, 不会报错)
+    try {
+      await UI.refresh();
+    } catch (e) {
+      console.warn('[Key池] 刷新面板失败:', e);
+    }
+
+    return {
+      ok: true,
+      enabled: next,
+      poolSize: cfg.presetIds ? cfg.presetIds.length : 0
+    };
+  }
+
+  // ============================================================
   // 对外接口
   // ============================================================
   window.GeminiKeyPool = {
     loadConfig: loadConfig,
     saveConfig: saveConfig,
+    setEnabled: setEnabled,
     getPoolKeys: getPoolKeys,
     invalidatePoolCache: invalidatePoolCache,
     getSlotKeyOverride: getSlotKeyOverride,

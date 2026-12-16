@@ -564,6 +564,37 @@
     });
   }
 
+  /**
+   * 沙盒里就地开关「谷歌直连轮询」 → 宿主真的去改
+   *
+   * ⚠️【必须作废 _apiCfg 再重推】
+   *   池开着的时候, 主槽位被强制改成【谷歌直连地址 + 池的模型】;
+   *   池关掉又变回用户自己选的渠道。
+   *   → 读书屋这份 _apiCfg 是缓存的, 不作废的话, 沙盒里的对话还在用
+   *     切之前的配置 (地址/模型/Key 全是旧的) → 等于白切。
+   */
+  function handleReadingToggleGeminiPool(d) {
+    var want = d && typeof d.enabled === 'boolean' ? !!d.enabled : null;
+    var fb = global.FloatingBall;
+    if (!fb || typeof fb.setGeminiPoolEnabled !== 'function') return;
+    var next = (want === null) ? !fb.getGeminiPoolEnabled() : want;
+    Promise.resolve(fb.setGeminiPoolEnabled(next)).then(function (res) {
+      var okFlag = !!(res && res.ok);
+      if (okFlag) {
+        _apiCfg = null;
+        pushApiConfig();
+      }
+      if (!frame) return;
+      try {
+        frame.contentWindow.postMessage({
+          type: 'reading:geminiPoolToggled',
+          ok: okFlag,
+          enabled: !!(res && res.enabled)
+        }, '*');
+      } catch (e) { /* noop */ }
+    });
+  }
+
   // ============================================================
   // 旧书迁移 (只在这一刻做, 别的时候一律不碰)
   //
@@ -1265,6 +1296,10 @@
         break;
       case 'reading:switchApiPreset':
         handleReadingSwitchApiPreset(d);
+        break;
+      // 🔴 2026-12-16: 沙盒里就地开关「谷歌直连轮询」 (不退出读书屋)
+      case 'reading:toggleGeminiPool':
+        handleReadingToggleGeminiPool(d);
         break;
       default:
         break;

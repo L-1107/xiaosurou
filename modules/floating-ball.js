@@ -200,6 +200,15 @@
         </svg>
         <span>宠物屋</span>
       </div>
+      <div class="fb-menu-item" data-action="toggle-gemini-pool">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 2v6h-6"></path>
+          <path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path>
+          <path d="M3 22v-6h6"></path>
+          <path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path>
+        </svg>
+        <span id="fb-gemini-pool-label">谷歌直连轮询 · 关</span>
+      </div>
       <div class="fb-menu-item" data-action="toggle-desktop-pet">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"></path>
@@ -226,6 +235,11 @@
       </div>
     `;
     document.body.appendChild(menuEl);
+
+    // 谷歌直连轮询开关的状态 (2026-12-16)
+    // 建 DOM 的这一刻就把标签刷成真实状态 —— 用户可能先在设置页改过,
+    // 菜单不能还显示着上一次的「开/关」。
+    refreshGeminiPoolLabel();
 
     // 子菜单
     submenuEl = document.createElement('div');
@@ -444,6 +458,11 @@
         : true;
       petLabel.textContent = visible ? '隐藏桌宠' : '显示桌宠';
     }
+
+    // 谷歌直连轮询开关的文案跟着当前状态走（2026-12-16）
+    // 用户原话: 「谷歌直连轮询时能用时不能用, 完了不能用又返回设置去关掉」
+    // → 悬浮球里直接能开能关, 不用来回跑设置页。
+    refreshGeminiPoolLabel();
 
     // 先临时显示菜单以获取真实尺寸（但保持透明）
     menuEl.style.visibility = 'hidden';
@@ -1013,9 +1032,93 @@
     }
   }
 
+  // ============================================================
+  // 谷歌直连轮询 (Key 池) 开关 —— 2026-12-16
+  //
+  // 【用户为什么要在悬浮球里开这个】
+  //   原话: 「谷歌直连轮询时能用时不能用, 完了不能用又返回设置去关掉」
+  //   → 以前试不中就得跑去设置页翻那个「启用 Key 池」开关, 用完再回来。
+  //   现在悬浮球点一下就能开/关, 试完不用来回跑。
+  //
+  // 【为什么不用刷新页面就生效】
+  //   主聊天每次发消息都现调 resolveApiSlotConfig('main') →
+  //   getSlotKeyOverride() → loadConfig() 现读 localStorage;
+  //   fetch 拦截器那边也是每次请求现 loadConfig()。
+  //   → 开关一变, 下一条消息立刻换渠道, 不需要重开页面。
+  //
+  // 【为什么必须走 GeminiKeyPool.setEnabled 而不是自己写 localStorage】
+  //   设置页那个复选框 + 「生效范围」说明文字要跟着一起变,
+  //   否则用户下次打开设置页看到的是老状态 (以为没生效)。
+  //   setEnabled() 把这三件事一起做了, 见 gemini-key-pool.js。
+  // ============================================================
+
+  /** 当前池是开着还是关着 (读不出来就当关着 —— 跟设置页默认值一致) */
+  function getGeminiPoolEnabled() {
+    try {
+      if (window.GeminiKeyPool && typeof window.GeminiKeyPool.loadConfig === 'function') {
+        const cfg = window.GeminiKeyPool.loadConfig();
+        return !!(cfg && cfg.enabled);
+      }
+    } catch (e) { /* 读不到就往下兜底 */ }
+    // 兜底: 直接读 localStorage (键名跟 gemini-key-pool.js 里的 CONFIG_KEY 一致)。
+    // 池模块万一没加载上 (或者在沙盒里跑), 菜单文案也得显示对的状态。
+    try {
+      const raw = localStorage.getItem('geminiKeyPoolV1');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return !!(parsed && parsed.enabled);
+    } catch (e) { /* 读不到就当关着 */ }
+    return false;
+  }
+
+  /** 把菜单项的文案刷成当前状态 */
+  function refreshGeminiPoolLabel() {
+    const label = document.getElementById('fb-gemini-pool-label');
+    if (!label) return;
+    const on = getGeminiPoolEnabled();
+    label.textContent = on ? '谷歌直连轮询 · 开' : '谷歌直连轮询 · 关';
+  }
+
+  /**
+   * 开/关谷歌直连轮询。
+   * @param {boolean} next 目标状态
+   * @returns {Promise<{ok:boolean, enabled:boolean, poolSize:number}>}
+   */
+  async function setGeminiPoolEnabled(next) {
+    if (!window.GeminiKeyPool || typeof window.GeminiKeyPool.setEnabled !== 'function') {
+      if (typeof showToast === 'function') {
+        showToast('谷歌直连轮询模块还没加载好，刷新一下页面');
+      }
+      return { ok: false, enabled: getGeminiPoolEnabled(), poolSize: 0 };
+    }
+    const res = await window.GeminiKeyPool.setEnabled(!!next);
+    refreshGeminiPoolLabel();
+    return {
+      ok: !!(res && res.ok),
+      enabled: !!(res && res.enabled),
+      poolSize: (res && typeof res.poolSize === 'number') ? res.poolSize : 0
+    };
+  }
+
   // 处理菜单操作
   function handleMenuAction(action) {
     switch (action) {
+      case 'toggle-gemini-pool':
+        closeMenu();
+        // 「点一下就翻面」: 当前开着就关掉, 关着就打开
+        setGeminiPoolEnabled(!getGeminiPoolEnabled()).then((res) => {
+          if (typeof showToast === 'function') {
+            if (!res.ok) return;
+            if (res.enabled) {
+              showToast(res.poolSize > 0
+                ? `谷歌直连轮询已开启（${res.poolSize} 个站点预设轮着来）`
+                : '谷歌直连轮询已开启，但池里没勾预设 —— 去设置里勾几个才生效', 'success');
+            } else {
+              showToast('谷歌直连轮询已关闭，主 API 回到你选的渠道', 'success');
+            }
+          }
+        });
+        break;
       case 'pet-nest':
         closeMenu();
         if (typeof window.openPetNest === 'function') {
@@ -2163,10 +2266,14 @@ touch-action: none;`;
   //   · getState()               → 需要时把位置/可见性/样式读出来
   //   · listApiPresets()         → 沙盒要列 API 预设 (沙盒够不着 db.apiPresets)
   //   · switchApiPreset(id)      → 沙盒里就地换预设, 【不用退出影院】
+  //   · setGeminiPoolEnabled(on) → 沙盒里就地开关「谷歌直连轮询」, 同样不退出
+  //   · getGeminiPoolEnabled()   → 沙盒菜单要显示当前是开是关
   window.FloatingBall = {
     handleMenuAction: handleMenuAction,
     syncFromStorage: syncFromStorage,
     listApiPresets: listApiPresets,
+    setGeminiPoolEnabled: setGeminiPoolEnabled,
+    getGeminiPoolEnabled: getGeminiPoolEnabled,
     switchApiPreset: switchApiPreset,
     getState: function () {
       return {

@@ -115,6 +115,46 @@
   }
 
   // ============================================================
+  // 谷歌直连轮询开关 (2026-12-16)
+  //
+  // 【为什么沙盒这边也能读状态】
+  //   沙盒跟宿主同源 → 共享同一份 localStorage, 池的开关就存在
+  //   'geminiKeyPoolV1' 里 (见 modules/gemini-key-pool.js)。
+  //   → 沙盒直接读得到「现在是开是关」, 菜单上就能显示对的状态。
+  //
+  // 【为什么【开/关】这件事要交给宿主做】
+  //   沙盒里没有 gemini-key-pool.js → 没有 setEnabled(),
+  //   也就没法作废宿主那份池缓存、也没法同步设置页的复选框。
+  //   → 沙盒只发消息, 宿主那边真的去改, 改完把新状态发回来刷新菜单文案。
+  //   (跟「切换API预设」一个套路: 不退出影院/读书屋。)
+  // ============================================================
+  var POOL_CONFIG_KEY = 'geminiKeyPoolV1';
+
+  /** 当前池是开着还是关着 (读不出来就当关着) */
+  function getGeminiPoolEnabled() {
+    try {
+      var raw = global.localStorage.getItem(POOL_CONFIG_KEY);
+      if (!raw) return false;
+      var parsed = JSON.parse(raw);
+      return !!(parsed && parsed.enabled);
+    } catch (e) { return false; }
+  }
+
+  /** 把菜单项的文案刷成当前状态 */
+  function refreshGeminiPoolLabel() {
+    var label = el('cx-ball-gemini-pool-label');
+    if (!label) return;
+    label.textContent = getGeminiPoolEnabled() ? '🔁 谷歌直连轮询 · 开' : '🔁 谷歌直连轮询 · 关';
+  }
+
+  /** 沙盒点「谷歌直连轮询」→ 让宿主真的去开/关 */
+  function requestGeminiPoolToggle() {
+    var next = !getGeminiPoolEnabled();
+    toast(next ? '正在开启谷歌直连轮询…' : '正在关闭谷歌直连轮询…');
+    postToHost({ type: S.ns + ':toggleGeminiPool', enabled: next });
+  }
+
+  // ============================================================
   // 2. 桌宠
   // ============================================================
 
@@ -475,6 +515,7 @@
       '<div class="cx-ball-item" data-action="clear-chat-history">🗑 清理聊天记录</div>' +
       '<div class="cx-ball-divider"></div>' +
       '<div class="cx-ball-item" data-action="switch-api">🔄 切换API预设</div>' +
+      '<div class="cx-ball-item" data-action="toggle-gemini-pool" id="cx-ball-gemini-pool-label">🔁 谷歌直连轮询 · 关</div>' +
       '<div class="cx-ball-item" data-action="apply-template">📋 应用设置模板</div>' +
       '<div class="cx-ball-item" data-action="role-api">⚙️ 角色API配置</div>' +
       '<div class="cx-ball-item" data-action="style-settings">🎨 样式设置</div>' +
@@ -495,6 +536,12 @@
     D.ball = ball;
     D.ballMenu = menu;
     D.ballSubmenu = sub;
+
+    // buildBallDom() 建完菜单 DOM 立刻刷一次「谷歌直连轮询」的文案 (2026-12-16)
+    //   少了这一步: 用户先在设置页把池打开, 再进影院, 菜单还显示「关」
+    //   → 用户以为没生效, 白点一下又把它关了。
+    //   跟宿主 floating-ball.js 的 createFloatingBallDOM() 一个套路。
+    refreshGeminiPoolLabel();
   }
 
   function renderBall(st) {
@@ -673,12 +720,22 @@
         closeApiSubmenu();
         if (d.ok) toast('已切换主 API 到：' + (d.name || ''));
         else toast('切换 API 预设失败');
+      } else if (d.type === S.ns + ':geminiPoolToggled') {
+        // 宿主真的改完了 → 把菜单文案和提示刷成新的状态
+        refreshGeminiPoolLabel();
+        if (d.ok) {
+          toast(d.enabled ? '谷歌直连轮询已开启' : '谷歌直连轮询已关闭', 'success');
+        } else {
+          toast('切换谷歌直连轮询失败');
+        }
       }
     });
   }
 
   function openBallMenu() {
     if (!D.ballMenu || !D.ball) return;
+    // 谷歌直连轮询开关的文案跟着当前状态走 (2026-12-16)
+    refreshGeminiPoolLabel();
     var r = D.ball.getBoundingClientRect();
     var vw = global.innerWidth || 390;
     var vh = global.innerHeight || 844;
@@ -754,6 +811,14 @@
         //   方便切换API预设的, 不然都弹出去了我还弄它进来干啥呢」)。
         if (action === 'switch-api') {
           requestApiPresets();
+          return;
+        }
+        // ⚠️【2026-12-16】「谷歌直连轮询」也在沙盒里就地做 —— 不转发 ballAction,
+        //   转发的话宿主那边会先 closeSandbox (把影院/读书屋整个收掉)。
+        //   用户原话: 「谷歌直连轮询时能用时不能用, 完了不能用又返回设置去关掉」
+        //   → 正在影院里试的时候最需要这个开关, 踢出影院就白试了。
+        if (action === 'toggle-gemini-pool') {
+          requestGeminiPoolToggle();
           return;
         }
         // 桌宠开关: 沙盒这边自己改就行 (跟宿主共用 localStorage)
