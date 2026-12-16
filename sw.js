@@ -4032,7 +4032,32 @@
 //      floating-ball.js 0.0.44→0.0.45、companion-layer.js 0.2.1→0.2.2 (三个沙盒页一起)。
 //   ⚠️ CACHE_VERSION 必须 bump: 顶层 index.html 自己不带 ?v= 且 SW 对它 cache-first ——
 //     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
-const CACHE_VERSION = 'v0.2.247.0';
+// v0.2.248.0 (2026-12-16): 修「浴缸双人泡澡图那一格, 上传什么图都显示得乱七八糟」。
+//   线索: 用户原话「之前为了好看, 给浴室浴缸那个双人共浴图弄了一个动图,
+//         结果现在我其他用户和我别的PWA随便传什么图上去都显示得乱七八糟的」。
+//   真因 (探针 _reports/probe_duo_sheet_upload.mjs 实测):
+//     浴缸那条 duoAction 带 sprite {frameWidth:512, frameHeight:341, frameCount:9}
+//     → 引擎用 load.spritesheet 播 9 帧
+//     → 素材页上传这一格走【九宫格分支】: Store.fitToSheet(file, 3, 3, 512, 341)
+//       = 把用户传的【普通图】切成 3x3 九块, 每块塞进一帧
+//     → 播起来 = 用户那张图的九块碎片在闪 (实测 9 格平均色差 352, 正常该是 0)
+//     → 所有用户、所有 PWA 都一样 (是代码逻辑, 不是某个人的数据)。
+//   改法:
+//     ① modules/room-character-store.js 新增 fitToSheetStatic():
+//        整张图等比缩进【一格】再复制到所有格 → 静态图铺满 9 格 → 播起来是一张图。
+//        还新增 unshardSheet(): 把被切开的九块按 srcW/srcH 反算拼回原图 (修老数据用)。
+//     ② modules/room-character-ui.js 的 saveSlotFrame():
+//        判源图是不是【同格数的多帧 sheet】(容差 2%) —— 是才切帧, 否则走静态图模式;
+//        存的时候写 sheetMode 标记 ('frames' / 'static')。
+//     ③ modules/room-character-ui.js 新增 repairSheetFrames():
+//        修【已经存坏的老记录】(没有 sheetMode 标记 = 旧逻辑切碎的):
+//        拼回原图 → 再按静态图铺一遍 → 写回库里。
+//     ④ modules/room-host.js 的 openGardenRoom(): 先修再开小屋 ——
+//        小屋一启动就把 IndexedDB 里的图读进角色包, 修晚了它会读到还没修的坏数据。
+//   ?v= bump: index.html 里 room-character-store 0.1.7→0.1.8、room-character-ui 0.2.10→0.2.11、
+//         room-host 0.4.6→0.4.7。
+//   ⚠️ CACHE_VERSION 必须 bump: 这三个模块都在预缓存清单里 (URLS_TO_CACHE)。
+const CACHE_VERSION = 'v0.2.248.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

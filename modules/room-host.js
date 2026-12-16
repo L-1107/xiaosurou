@@ -255,7 +255,15 @@
       return;
     }
     everOpened = true;
-    createFrame();
+    // 2026-12-16: 开小屋之前先修「被切碎的动图格」(老数据) ——
+    //   小屋一启动就把 IndexedDB 里的图读进角色包, 修晚了它会读到还没修的坏数据,
+    //   播起来就是九块碎片乱闪 (用户原话「随便传什么图上去都显示的乱七八糟的」)。
+    var repair = (global.RoomCharacterUI && typeof global.RoomCharacterUI.repairSheetFrames === 'function')
+      ? global.RoomCharacterUI.repairSheetFrames()
+      : Promise.resolve(0);
+    Promise.resolve(repair).catch(function () { /* ignore */ }).then(function () {
+      createFrame();
+    });
   }
 
   /**

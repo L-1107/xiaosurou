@@ -376,6 +376,116 @@
   }
 
   /**
+   * 九宫格 (spritesheet) —— 【静态图模式】(2026-12-16)。
+   *
+   * 【为什么要有这个】
+   *   浴缸那双人泡澡图是 3x3 的动图 (每格 512x341)。以前上传这一格时,
+   *   fitToSheet 会把用户传的【普通图】切成九块, 每块塞进一帧 ——
+   *   播起来就是「用户那张图的九块碎片在闪」= 乱七八糟。
+   *   (用户原话: 「随便传什么图上去都显示的乱七八糟的」)
+   *
+   *   这个函数反过来: 整张图等比缩进【一格】, 再把这一格复制到所有格 ——
+   *   帧格线跟内置那张完全一致 (引擎一个字都不用改), 播起来是一张不动的图。
+   *   用户想换静态图时, 就该得到这个结果。
+   *
+   * @param {Blob|File} file 用户传的那张
+   * @returns {Promise<{blob,width,height,srcW,srcH,format,savedKB,hasAlpha}>}
+   */
+  async function fitToSheetStatic(file, cols, rows, cellW, cellH, opts) {
+    opts = opts || {};
+    var img = await loadImage(file);
+    var srcW = img.naturalWidth || img.width;
+    var srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) throw new Error('图片尺寸读不出来');
+    var maxEdge = Number(opts.maxEdge) || 0;
+    if (maxEdge && Math.max(srcW, srcH) > maxEdge) {
+      throw new Error('图太大了 (' + srcW + '×' + srcH + '): 长边不能超过 ' + maxEdge
+        + ' 像素, 先缩小再传');
+    }
+    cols = Math.max(1, Math.round(cols));
+    rows = Math.max(1, Math.round(rows));
+    var canvas = document.createElement('canvas');
+    canvas.width = cols * cellW;
+    canvas.height = rows * cellH;
+    var ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // 整张图等比缩放进【一格】
+    var scale = Math.min(cellW / srcW, cellH / srcH);
+    var dw = Math.max(1, Math.round(srcW * scale));
+    var dh = Math.max(1, Math.round(srcH * scale));
+    var dx = Math.round((cellW - dw) / 2);
+    var dy = alignOffset(opts.align || 'bottom', cellH, dh);
+    // 每一格都画同一张 → 9 帧内容一样 → 播起来是一张图
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        ctx.drawImage(img, c * cellW + dx, r * cellH + dy, dw, dh);
+      }
+    }
+    var out = null;
+    var format = 'image/webp';
+    if (opts.format !== 'png') {
+      try { out = await canvasToBlob(canvas, 'image/webp', WEBP_QUALITY); } catch (e) { out = null; }
+      if (out && out.type.indexOf('webp') === -1) out = null;
+    }
+    if (!out) {
+      out = await canvasToBlob(canvas, 'image/png');
+      format = 'image/png';
+    }
+    return {
+      blob: out,
+      width: canvas.width,
+      height: canvas.height,
+      srcW: srcW,
+      srcH: srcH,
+      format: format,
+      savedKB: Math.max(0, Math.round((file.size - out.size) / 1024)),
+      hasAlpha: detectAlpha(img),
+    };
+  }
+
+  /**
+   * 把【被切成九宫格的那张】拼回原图 (2026-12-16) —— 用来修老数据。
+   *
+   * fitToSheet 的逆运算: 每格存的是「原图对应块的缩放版」(等比缩放 + 水平居中 + 底对齐),
+   * 所以按 srcW/srcH 反算, 就能把九块原样拼回去。
+   *
+   * @param {Blob} blob 存库那张 sheet (cols*cellW x rows*cellH)
+   * @returns {Promise<{blob,width,height}>} 原图
+   */
+  async function unshardSheet(blob, cols, rows, cellW, cellH, srcW, srcH, opts) {
+    opts = opts || {};
+    var img = await loadImage(blob);
+    cols = Math.max(1, Math.round(cols));
+    rows = Math.max(1, Math.round(rows));
+    srcW = Math.max(1, Math.round(srcW));
+    srcH = Math.max(1, Math.round(srcH));
+    var sw = srcW / cols;
+    var sh = srcH / rows;
+    var scale = Math.min(cellW / sw, cellH / sh);
+    var dw = Math.max(1, Math.round(sw * scale));
+    var dh = Math.max(1, Math.round(sh * scale));
+    var dx = Math.round((cellW - dw) / 2);
+    var dy = alignOffset(opts.align || 'bottom', cellH, dh);
+    var canvas = document.createElement('canvas');
+    canvas.width = srcW;
+    canvas.height = srcH;
+    var ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, srcW, srcH);
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        ctx.drawImage(img, c * cellW + dx, r * cellH + dy, dw, dh,
+          c * sw, r * sh, sw, sh);
+      }
+    }
+    var out = await canvasToBlob(canvas, 'image/png');
+    return { blob: out, width: srcW, height: srcH };
+  }
+
+  /**
    * 内容在画布里贴哪边。画布的锚点在哪边, 内容就该贴哪边 ——
    * 引擎是按【画布 + 锚点】算站位的, 内容没贴对, 角色就会陷进地板或者悬空。
    */
@@ -896,6 +1006,8 @@
     WEBP_QUALITY: WEBP_QUALITY,
     compress: compress,
     fitToSheet: fitToSheet,
+    fitToSheetStatic: fitToSheetStatic,
+    unshardSheet: unshardSheet,
     readImageSize: readImageSize,
     saveFrame: saveFrame,
     deleteFrame: deleteFrame,

@@ -451,18 +451,36 @@
     if (slot.sprite && slot.sprite.frameWidth) {
       var cols = Math.max(1, Math.round(target[0] / slot.sprite.frameWidth));
       var rows = Math.max(1, Math.round(target[1] / slot.sprite.frameHeight));
-      var sheet = await Store.fitToSheet(file, cols, rows, slot.sprite.frameWidth, slot.sprite.frameHeight, {
-        align: 'bottom',
-        maxEdge: maxEdge,
-        format: 'png',
-      });
+      var fw = slot.sprite.frameWidth;
+      var fh = slot.sprite.frameHeight;
+      // 🔴 2026-12-16: 判一下用户传的是【多帧 sheet】还是【一张普通图】。
+      //   以前一律当 sheet 切 —— 把普通图切成九块塞进九帧 → 播起来是碎片乱闪
+      //   (用户原话「随便传什么图上去都显示的乱七八糟的」; 探针实测 9 格色差 352)。
+      //   → 像 sheet (尺寸对得上) 才切帧; 否则整张图铺满所有格 = 一张不动的图。
+      var sheetW = cols * fw;
+      var sheetH = rows * fh;
+      var tol = Math.max(3, Math.round(Math.max(sheetW, sheetH) * 0.02));
+      var isSheet = Math.abs(size.width - sheetW) <= tol && Math.abs(size.height - sheetH) <= tol;
+      var sheet = isSheet
+        ? await Store.fitToSheet(file, cols, rows, fw, fh, {
+          align: 'bottom', maxEdge: maxEdge, format: 'png',
+        })
+        : await Store.fitToSheetStatic(file, cols, rows, fw, fh, {
+          align: 'bottom', maxEdge: maxEdge, format: 'png',
+        });
       await Store.saveFrame(slot.path, sheet.blob, {
         width: sheet.width,
         height: sheet.height,
         srcW: sheet.srcW,
         srcH: sheet.srcH,
+        // 2026-12-16: 标记这一格是「多帧」还是「静态图铺格」——
+        //   没有这个标记的旧记录 = 旧逻辑切碎的 = 进小屋前要修 (见 repairSheetFrames)
+        sheetMode: isSheet ? 'frames' : 'static',
       });
       // ⚠️ 返回值形状跟老代码一致 (blob / srcW / srcH / format / savedKB 都得给)
+      sheet.sheetMode = isSheet ? 'frames' : 'static';
+      sheet.sheetCols = cols;
+      sheet.sheetRows = rows;
       return sheet;
     }
 
@@ -479,6 +497,80 @@
       await rerenderGroup(role, slot.groupKey);
     }
     return res;
+  }
+
+  /**
+   * 修「动图格上传普通图 → 屋里显示乱」的老数据 (2026-12-16)。
+   *
+   * 【为什么需要】旧逻辑 (fitToSheet) 把用户传的普通图切成 3×3 存进去了,
+   *   播起来是碎片乱闪。老记录没有 sheetMode 标记, 分不出它是
+   *   「用户传的就是多帧 sheet」(正常) 还是「普通图被切碎」(坏的)。
+   *   判据 = 记录的 srcW/srcH: 等于整张 sheet 的尺寸 → 用户传的就是 sheet (不动);
+   *   不等 → 被切碎了 → 拼回原图再按静态图铺一遍。
+   *
+   * @param {object} [slots] Spec.buildSlots 的结果; 不给就自己读一份
+   * @returns {Promise<number>} 修了几格
+   */
+  async function repairSheetFrames(slots) {
+    var use = slots || S.slots;
+    if (!use || !use.roles) {
+      // 进小屋前调用时素材页可能还没开过 → 自己读一份清单
+      try {
+        var pack = await Spec.loadPack();
+        var actionPack = Spec.loadActionPack ? await Spec.loadActionPack() : null;
+        use = Spec.buildSlots(pack, actionPack);
+      } catch (e) {
+        return 0;
+      }
+    }
+    var list = [];
+    var roles = use.roles || [];
+    for (var i = 0; i < roles.length; i += 1) {
+      var ss = roles[i].slots || [];
+      for (var j = 0; j < ss.length; j += 1) {
+        var s = ss[j];
+        if (s && s.path && s.sprite && s.sprite.frameWidth) list.push(s);
+      }
+    }
+    if (!list.length) return 0;
+    var fixed = 0;
+    for (var k = 0; k < list.length; k += 1) {
+      try {
+        var slot = list[k];
+        var rec = await Store.getFrame(slot.path);
+        if (!rec || !rec.blob) continue;
+        if (rec.sheetMode === 'frames' || rec.sheetMode === 'static') continue;   // 新数据
+        var fw = slot.sprite.frameWidth;
+        var fh = slot.sprite.frameHeight;
+        var sheetW = Number(rec.width) || 0;
+        var sheetH = Number(rec.height) || 0;
+        var srcW = Number(rec.srcW) || 0;
+        var srcH = Number(rec.srcH) || 0;
+        if (!sheetW || !sheetH || !srcW || !srcH) continue;
+        var cols = Math.max(1, Math.round(sheetW / fw));
+        var rows = Math.max(1, Math.round(sheetH / fh));
+        // 源图尺寸就是整张 sheet → 用户传的就是多帧图, 没坏 (只补个标记)
+        if (srcW === sheetW && srcH === sheetH) {
+          await Store.saveFrame(slot.path, rec.blob, {
+            width: rec.width, height: rec.height, srcW: srcW, srcH: srcH,
+            sheetMode: 'frames',
+          });
+          continue;
+        }
+        // 被切碎了 → 拼回原图, 再按静态图铺一遍
+        var orig = await Store.unshardSheet(rec.blob, cols, rows, fw, fh, srcW, srcH, { align: 'bottom' });
+        var out = await Store.fitToSheetStatic(orig.blob, cols, rows, fw, fh, { align: 'bottom', format: 'png' });
+        await Store.saveFrame(slot.path, out.blob, {
+          width: out.width, height: out.height, srcW: out.srcW, srcH: out.srcH,
+          sheetMode: 'static',
+        });
+        fixed += 1;
+        console.warn('[room-char] 修好一格被切碎的动图: ' + slot.path);
+      } catch (e) {
+        console.warn('[room-char] 修动图失败:', e);
+      }
+    }
+    return fixed;
   }
 
   /** 这个槽位属于哪个角色 (按路径反查); 查不到就退回当前页签。 */
@@ -1439,6 +1531,12 @@
         S.actionPack = actionPack;
         S.slots = Spec.buildSlots(S.pack, actionPack);
       }
+      // 2026-12-16: 打开素材页先修一遍【被切碎的动图格】——
+      //   旧逻辑把用户传的普通图切成 3×3, 屋里播起来是碎片乱闪。
+      try {
+        var repaired = await repairSheetFrames(S.slots);
+        if (repaired) toast('已自动修好 ' + repaired + ' 张被切碎的动图 · 刷新一下小屋就能看到');
+      } catch (e) { console.warn('[room-char] 修动图失败:', e); }
       S.custom = await Store.listFramePaths();
       var identity = await Store.getIdentity();
       // 首次进来: 用宿主的名字把默认值填上 (只在还没自定义过的情况下)
@@ -1554,6 +1652,8 @@
 
   global.RoomCharacterUI = {
     open: open,
+    // 2026-12-16: 修「动图格上传普通图 → 显示乱」的老数据 (进小屋前也要修)。
+    repairSheetFrames: repairSheetFrames,
     bind: ensureBound,
     // 2026-12-12: 导出给探针用 —— 上传归一化的唯一入口
     saveSlotFrame: saveSlotFrame,
