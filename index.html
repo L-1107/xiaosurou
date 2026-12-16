@@ -217,7 +217,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 花园小屋 (2026-12-07): 房间本体在 room-sandbox/ 沙盒里跑, 这儿只做宿主桥接
        (全屏 iframe 打开 / 沙盒里点返回 = 退出回首页)。
        2026-12-07 第二轮: 退出改成"隐藏不销毁", AI 才能在用户不在时继续自己生活。 -->
-  <script src="modules/room-host.js?v=0.4.7" defer></script>
+  <script src="modules/room-host.js?v=0.4.8" defer></script>
   <!-- AI 的话 → 花园小屋指令 (2026-12-07):
        AI 不能直接调 JS 函数, 它只能输出文本 —— 所以它把指令写成一段 JSON 标记,
        这里 (room-action-directive.js) 认出这段标记 → 转成命令 → 发给小屋执行,
@@ -236,10 +236,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        别的玩家可以在这一页上传自己的人物图 —— 不用打包、不用起文件名,
        选完自动缩放到房间规定的画布并压缩。
        规格从房间的角色包推导 (room-character-spec.js), 存在独立 IndexedDB。 -->
-  <link rel="stylesheet" href="css/room-character.css?v=0.1.3">
-  <script src="modules/room-character-spec.js?v=0.1.6" defer></script>
-  <script src="modules/room-character-store.js?v=0.1.8" defer></script>
-  <script src="modules/room-character-ui.js?v=0.2.11" defer></script>
+  <link rel="stylesheet" href="css/room-character.css?v=0.1.4">
+  <script src="modules/room-character-spec.js?v=0.1.7" defer></script>
+  <script src="modules/room-character-store.js?v=0.1.9" defer></script>
+  <script src="modules/room-character-ui.js?v=0.2.12" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -4591,7 +4591,15 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
       <div class="settings-container ios-scroll-container">
         <div class="settings-section">
           <div class="settings-item" style="display:block;">
-            <div class="room-char-tabs" id="room-char-tabs"></div>
+            <!-- 2026-12-16: 页签 + 装扮切换包在一个占满整行的块里 ——
+                 外层 .settings-item[style*="display:block"] 被 features-1.css 强制成 flex-row,
+                 两个子 div 直接并排会被拆成一行一行混着排 (实测 430px 下错位)。 -->
+            <div class="room-char-head">
+              <div class="room-char-tabs" id="room-char-tabs"></div>
+              <!-- 2026-12-16: 装扮切换 (页签下面那一排)。每套是一整套图, 没传图的格子
+                   自动回落用原装那张; 点「＋ 新建装扮」自己加, 可改名/删除。 -->
+              <div class="room-char-outfits" id="room-char-outfits"></div>
+            </div>
           </div>
           <!-- 角色名 (2026-12-09): 改成【上下两排】。
                原来 input 塞在 settings-right 里, 再加个「保存」按钮就把左边那句

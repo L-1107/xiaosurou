@@ -36,6 +36,15 @@
     thumbs: [],           // 缩略图 objectURL, 换页时统一 revoke
     identity: { ownerName: '', companionName: '', petName: '' },  // IndexedDB 里存着的三个名字
     editor: null,          // 「调整」浮层的状态 (2026-12-14)
+    // 2026-12-16: 装扮 ——
+    //   outfitMeta: { <role>: { list:[{id,name}], active } } (IndexedDB meta 'outfits' 那一份)
+    //   outfitOf  : 每个角色【当前在编辑】哪一套 (默认 = meta.active)
+    //   outfitEdit: 装扮条上的行内编辑 (改名 / 删除确认) —— 不用 prompt/confirm
+    //     (iOS PWA standalone 下 confirm 会静默返回 false, live2d 那边踩过)
+    outfitMeta: {},
+    outfitOf: {},
+    outfitEdit: null,
+    pendingSelect: null,
   };
 
   // ---------------------------------------------------------------- 宿主取名
@@ -90,6 +99,255 @@
     return null;
   }
 
+  // ---------------------------------------------------------------- 装扮 (2026-12-16)
+
+  /** 把 IndexedDB 读出来的装扮表补齐: 每个角色都要有原装那套、active 必须合法。 */
+  function normalizeOutfitMeta(pack, meta) {
+    var roles = (meta && meta.roles) ? meta.roles : {};
+    var out = {};
+    Object.keys((pack && pack.roles) || {}).forEach(function (roleId) {
+      var role = pack.roles[roleId];
+      if (!role || !role.outfits) return;
+      var defId = role.defaultOutfit || 'default';
+      var entry = roles[roleId] || {};
+      var list = [];
+      if (Array.isArray(entry.list)) {
+        entry.list.forEach(function (o) {
+          if (!o || !o.id) return;
+          if (list.some(function (x) { return x.id === o.id; })) return;
+          list.push({ id: String(o.id), name: String(o.name || '装扮') });
+        });
+      }
+      if (!list.some(function (o) { return o.id === defId; })) {
+        list.unshift({ id: defId, name: '原装' });
+      }
+      var active = entry.active && list.some(function (o) { return o.id === entry.active; })
+        ? entry.active : defId;
+      out[roleId] = { list: list, active: active };
+    });
+    return out;
+  }
+
+  function defaultOutfitIdOf(roleId) {
+    var role = S.pack && S.pack.roles && S.pack.roles[roleId];
+    return (role && role.defaultOutfit) || 'default';
+  }
+
+  /** 按当前装扮表 + 选择重新生成清单 (buildSlots 的装扮参数)。 */
+  function rebuildSlots() {
+    if (!S.pack) return;
+    S.slots = Spec.buildSlots(S.pack, S.actionPack, {
+      outfits: S.outfitMeta,
+      selected: S.outfitOf,
+    });
+  }
+
+  function currentOutfitEntry(roleId) {
+    var meta = S.outfitMeta && S.outfitMeta[roleId];
+    if (!meta) return null;
+    var cur = S.outfitOf[roleId] || meta.active;
+    var hit = null;
+    meta.list.forEach(function (o) { if (o.id === cur) hit = o; });
+    return hit || meta.list[0] || null;
+  }
+
+  function selectOutfit(outfitId) {
+    if (S.role === 'duo') return;
+    if (!outfitId) return;
+    if (S.outfitOf[S.role] === outfitId) return;
+    S.outfitOf[S.role] = outfitId;
+    S.picked = new Set();
+    S.outfitEdit = null;
+    rebuildSlots();
+    render();
+  }
+
+  async function handleAddOutfit() {
+    if (S.role === 'duo' || !S.outfitMeta[S.role]) return;
+    var list = S.outfitMeta[S.role].list || [];
+    var used = {};
+    list.forEach(function (o) { used[o.name] = true; });
+    var n = 1;
+    var name = '新装扮';
+    while (used[name + (n > 1 ? n : '')]) n += 1;
+    if (n > 1) name = name + n;
+    try {
+      var res = await Store.createOutfit(S.role, name, defaultOutfitIdOf(S.role));
+      S.outfitMeta = normalizeOutfitMeta(S.pack, res.outfits);
+      S.outfitOf[S.role] = res.outfit.id;
+      S.picked = new Set();
+      // 建完直接把名字输入框亮出来 —— 用户自己起名 (点保存就改, 不点就先用默认名)
+      S.outfitEdit = { mode: 'rename', outfitId: res.outfit.id };
+      rebuildSlots();
+      render();
+      toast('新建了装扮「' + res.outfit.name + '」· 直接给它起个名字吧');
+    } catch (error) {
+      console.error('[room-char] 新建装扮失败', error);
+      toast('新建装扮失败: ' + (error.message || error), true);
+    }
+  }
+
+  function openOutfitEdit(mode) {
+    var cur = currentOutfitEntry(S.role);
+    if (!cur || cur.id === defaultOutfitIdOf(S.role)) return;
+    if (mode === 'delete' && S.outfitEdit && S.outfitEdit.mode === 'delete' && S.outfitEdit.outfitId === cur.id) {
+      handleDeleteOutfit(cur);
+      return;
+    }
+    S.outfitEdit = { mode: mode, outfitId: cur.id };
+    renderOutfitBar(true);
+  }
+
+  async function saveOutfitRename() {
+    var edit = S.outfitEdit;
+    if (!edit || edit.mode !== 'rename') return;
+    var input = el('room-char-outfit-input');
+    var value = String((input && input.value) || '').trim();
+    if (!value) { toast('名字不能为空', true); return; }
+    try {
+      var res = await Store.renameOutfit(S.role, edit.outfitId, value, defaultOutfitIdOf(S.role));
+      S.outfitMeta = normalizeOutfitMeta(S.pack, res.outfits);
+      S.outfitEdit = null;
+      rebuildSlots();
+      render();
+      toast(res.changed ? '装扮改名为「' + value + '」' : '没改名');
+    } catch (error) {
+      console.error('[room-char] 装扮改名失败', error);
+      toast('改名失败: ' + (error.message || error), true);
+    }
+  }
+
+  async function handleDeleteOutfit(entry) {
+    if (!entry) return;
+    try {
+      var res = await Store.deleteOutfit(S.role, entry.id, defaultOutfitIdOf(S.role));
+      S.outfitMeta = normalizeOutfitMeta(S.pack, res.outfits);
+      if (S.outfitOf[S.role] === entry.id) S.outfitOf[S.role] = S.outfitMeta[S.role].active;
+      S.outfitEdit = null;
+      S.picked = new Set();
+      rebuildSlots();
+      render();
+      toast(res.deleted ? '已删除装扮「' + entry.name + '」' : '原装那套不能删');
+    } catch (error) {
+      console.error('[room-char] 删除装扮失败', error);
+      toast('删除失败: ' + (error.message || error), true);
+    }
+  }
+
+  /** 装扮条 (在角色页签下面那一排)。 */
+  function renderOutfitBar(focusInput) {
+    var wrap = el('room-char-outfits');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    if (S.role === 'duo' || !S.outfitMeta[S.role]) {
+      wrap.style.display = 'none';
+      return;
+    }
+    wrap.style.display = '';
+    var meta = S.outfitMeta[S.role];
+    var cur = currentOutfitEntry(S.role);
+    var curId = cur ? cur.id : defaultOutfitIdOf(S.role);
+    var defId = defaultOutfitIdOf(S.role);
+
+    var head = document.createElement('div');
+    head.className = 'room-char-outfits-row';
+    var label = document.createElement('span');
+    label.className = 'room-char-outfits-label';
+    label.textContent = '装扮';
+    head.appendChild(label);
+
+    meta.list.forEach(function (item) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'room-char-outfit-pill' + (item.id === curId ? ' active' : '');
+      btn.dataset.outfit = item.id;
+      btn.textContent = item.name;
+      btn.addEventListener('click', function () { selectOutfit(item.id); });
+      head.appendChild(btn);
+    });
+
+    var add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'room-char-outfit-pill room-char-outfit-add';
+    add.id = 'room-char-outfit-add';
+    add.textContent = '＋ 新建装扮';
+    add.addEventListener('click', handleAddOutfit);
+    head.appendChild(add);
+
+    if (curId !== defId) {
+      var ren = document.createElement('button');
+      ren.type = 'button';
+      ren.className = 'room-char-outfit-op';
+      ren.id = 'room-char-outfit-rename';
+      ren.textContent = '改名';
+      ren.addEventListener('click', function () { openOutfitEdit('rename'); });
+      head.appendChild(ren);
+
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'room-char-outfit-op danger';
+      del.id = 'room-char-outfit-delete';
+      del.textContent = (S.outfitEdit && S.outfitEdit.mode === 'delete' && S.outfitEdit.outfitId === curId)
+        ? '确认删除' : '删除';
+      del.addEventListener('click', function () { openOutfitEdit('delete'); });
+      head.appendChild(del);
+    }
+    wrap.appendChild(head);
+
+    if (S.outfitEdit && S.outfitEdit.outfitId === curId) {
+      var row = document.createElement('div');
+      row.className = 'room-char-outfits-edit';
+      if (S.outfitEdit.mode === 'rename') {
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.id = 'room-char-outfit-input';
+        input.className = 'room-char-outfit-input';
+        input.maxLength = 16;
+        input.value = cur ? cur.name : '';
+        input.placeholder = '装扮名字';
+        var save = document.createElement('button');
+        save.type = 'button';
+        save.id = 'room-char-outfit-save';
+        save.className = 'settings-mini-btn';
+        save.textContent = '保存名字';
+        save.addEventListener('click', saveOutfitRename);
+        var cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'settings-mini-btn';
+        cancel.textContent = '取消';
+        cancel.addEventListener('click', function () { S.outfitEdit = null; renderOutfitBar(); });
+        row.appendChild(input);
+        row.appendChild(save);
+        row.appendChild(cancel);
+      } else if (S.outfitEdit.mode === 'delete') {
+        var tip = document.createElement('span');
+        tip.className = 'room-char-outfits-tip';
+        tip.textContent = '删除「' + (cur ? cur.name : '') + '」？这套里传过的图会一起删掉。';
+        var ok = document.createElement('button');
+        ok.type = 'button';
+        ok.id = 'room-char-outfit-delete-confirm';
+        ok.className = 'settings-mini-btn danger';
+        ok.textContent = '确定删除';
+        ok.addEventListener('click', function () { handleDeleteOutfit(cur); });
+        var no = document.createElement('button');
+        no.type = 'button';
+        no.className = 'settings-mini-btn';
+        no.textContent = '取消';
+        no.addEventListener('click', function () { S.outfitEdit = null; renderOutfitBar(); });
+        row.appendChild(tip);
+        row.appendChild(ok);
+        row.appendChild(no);
+      }
+      wrap.appendChild(row);
+      if (S.outfitEdit.mode === 'rename' && (focusInput || true)) {
+        var inp = row.querySelector('input');
+        if (inp) {
+          try { inp.focus(); inp.select(); } catch (e) { /* ignore */ }
+        }
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- 渲染
 
   function renderTabs() {
@@ -109,6 +367,7 @@
       });
       wrap.appendChild(btn);
     });
+    renderOutfitBar();
   }
 
   /** 已存的那个角色的名字 (IndexedDB 里那份)。 */
@@ -177,9 +436,18 @@
           img.src = url;
           img.dataset.custom = '1';
         });
+      } else if (slot.fallbackPath && slot.fallbackPath !== slot.path && S.custom.has(slot.fallbackPath)) {
+        // 2026-12-16: 装扮里这一格没传 → 回落用原装那张; 原装那边用户传过图就用它那张
+        Store.getFrame(slot.fallbackPath).then(function (rec) {
+          if (!rec || !rec.blob) return;
+          var url = URL.createObjectURL(rec.blob);
+          S.thumbs.push(url);
+          img.src = url;
+          img.dataset.fallback = '1';
+        });
       } else {
         // 内置那张图: 角色包里的路径是相对沙盒根的, 宿主页要补上 room-sandbox/ 这一层
-        img.src = (Spec.SANDBOX_ROOT || 'room-sandbox/') + slot.path;
+        img.src = (Spec.SANDBOX_ROOT || 'room-sandbox/') + (slot.fallbackPath || slot.path);
         img.loading = 'lazy';
       }
       thumb.appendChild(img);
@@ -287,7 +555,10 @@
     } else if (walkDone > 0 && idleDone === 0) {
       pairHint = ' ⚠ 你换了走路但没换站立: 同理会差一截。站立和走路一起传, 系统才能把比例对好。';
     }
-    hint.textContent = '共 ' + total + ' 张, 已替换 ' + done + ' 张。没上传的用内置那套。'
+    var outfitEntry = currentOutfitEntry(S.role);
+    var outfitPrefix = (outfitEntry && outfitEntry.id !== defaultOutfitIdOf(S.role))
+      ? ('装扮「' + outfitEntry.name + '」· ') : '';
+    hint.textContent = outfitPrefix + '共 ' + total + ' 张, 已替换 ' + done + ' 张。没上传的用原装那套。'
       + '走路是每个方向 3 帧, 共 4 个方向。'
       + '大小随便 —— 会自动缩到屋里规定的大小（屋里显示多大由屋里定）。'
       + '要透明底 PNG / WebP；长边超过 ' + cap + ' 像素才拒收。'
@@ -400,7 +671,8 @@
         resolve(slot.builtinSize);
       };
       img.onerror = function () { resolve(null); };
-      img.src = (Spec.SANDBOX_ROOT || 'room-sandbox/') + slot.path;
+      // 2026-12-16: 装扮格的专属路径没有对应文件 —— 量尺寸/读内置图一律用回落那张 (原装)
+      img.src = (Spec.SANDBOX_ROOT || 'room-sandbox/') + (slot.fallbackPath || slot.path);
     });
     return slot._sizePromise;
   }
@@ -682,12 +954,13 @@
   var builtinHeightCache = {};
   async function builtinContentHeight(slot) {
     if (!slot || !slot.path) return null;
-    if (Object.prototype.hasOwnProperty.call(builtinHeightCache, slot.path)) {
-      return builtinHeightCache[slot.path];
+    var builtinPath = slot.fallbackPath || slot.path;
+    if (Object.prototype.hasOwnProperty.call(builtinHeightCache, builtinPath)) {
+      return builtinHeightCache[builtinPath];
     }
     var h = null;
     try {
-      var url = (Spec.SANDBOX_ROOT || 'room-sandbox/') + slot.path;
+      var url = (Spec.SANDBOX_ROOT || 'room-sandbox/') + builtinPath;
       var res = await fetch(url, { cache: 'force-cache' });
       if (res.ok) {
         var blob = await res.blob();
@@ -699,7 +972,7 @@
     } catch (e) {
       h = null;
     }
-    builtinHeightCache[slot.path] = h;
+    builtinHeightCache[builtinPath] = h;
     return h;
   }
 
@@ -1529,8 +1802,32 @@
           toast('双人图清单读取失败: ' + (e.message || e), true);
         }
         S.actionPack = actionPack;
-        S.slots = Spec.buildSlots(S.pack, actionPack);
       }
+      // 2026-12-16: 装扮表 (原装 + 用户自己新建的几套) 跟角色包合在一起生成清单
+      var outfitRaw = null;
+      try { outfitRaw = await Store.getOutfits(); } catch (e) { outfitRaw = null; }
+      S.outfitMeta = normalizeOutfitMeta(S.pack, outfitRaw);
+      // 2026-12-16: 记住这次会话里【正在编辑】的那套 —— 传完一张图回到小屋、再点齿轮进来,
+      //   还落在刚才那套装扮上 (不然编辑一套没穿在身上的装扮时, 每次回来都被弹回 active)。
+      //   第一次进来 / 那套已经被删 → 落在 active (= 穿着的) 那套。
+      var prevOf = S.outfitOf || {};
+      S.outfitOf = {};
+      Object.keys(S.outfitMeta).forEach(function (r) {
+        var keep = prevOf[r] && S.outfitMeta[r].list.some(function (o) { return o.id === prevOf[r]; });
+        S.outfitOf[r] = keep ? prevOf[r] : S.outfitMeta[r].active;
+      });
+      S.outfitEdit = null;
+      if (S.pendingSelect) {
+        var ps = S.pendingSelect;
+        S.pendingSelect = null;
+        if (ps.role && S.outfitMeta[ps.role]) {
+          S.role = ps.role;
+          if (ps.outfit && S.outfitMeta[ps.role].list.some(function (o) { return o.id === ps.outfit; })) {
+            S.outfitOf[ps.role] = ps.outfit;
+          }
+        }
+      }
+      rebuildSlots();
       // 2026-12-16: 打开素材页先修一遍【被切碎的动图格】——
       //   旧逻辑把用户传的普通图切成 3×3, 屋里播起来是碎片乱闪。
       try {
@@ -1650,8 +1947,14 @@
     }
   }
 
+  /** 从衣柜「管理素材」跳过来时预选角色 + 装扮 (下一次 open() 生效)。 */
+  function preselect(role, outfitId) {
+    S.pendingSelect = { role: role || '', outfit: outfitId || '' };
+  }
+
   global.RoomCharacterUI = {
     open: open,
+    preselect: preselect,
     // 2026-12-16: 修「动图格上传普通图 → 显示乱」的老数据 (进小屋前也要修)。
     repairSheetFrames: repairSheetFrames,
     bind: ensureBound,

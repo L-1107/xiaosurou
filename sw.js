@@ -4075,7 +4075,20 @@
 //   ?v= bump: room/main.js 里 RoomServiceClient.js?v=store7→store9;
 //         room-sandbox/index.html 里 main.js?v=pose88→pose90。
 //   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html 在预缓存清单里。
-const CACHE_VERSION = 'v0.2.249.0';
+// v0.2.250.0 (2026-12-16): 花园小屋「换装系统」——
+//   · 卧室衣柜点一下弹【衣柜弹窗】(room-sandbox/room/room-wardrobe.js, 新增): 按角色分区 (我/AI/宠物),
+//     卡面 = 正面站立预览图; 点卡片立刻原地换装; 可新建/改名/删除装扮; 粉黄奇迹暖暖风 (纯 CSS 花纹)。
+//   · 装扮 = 一整套图; 没传图的格子【每格独立回落】到原装同名那张 (RoomScene 贴图 key 解析成原装的 key)。
+//   · 素材页「我的人物」角色页签下面加【装扮切换条】, 每套装扮分开上传; 衣柜「管理素材 →」跳过去预选。
+//   · 装扮表存 RoomCharacterDB/meta (id='outfits'); 装扮格的帧存专属路径 outfit-slot/<role>/<outfit>/<原装路径>。
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html / room-wardrobe.js / RoomScene.js /
+//     room-character-store.js (沙盒+宿主) / modules/room-character-*.js / room-host.js /
+//     bedroom/initial-state.json 都在预缓存清单里。
+//   ?v= bump: index.html 里 room-character.css 0.1.3→0.1.4、room-character-spec 0.1.6→0.1.7、
+//     room-character-store 0.1.8→0.1.9、room-character-ui 0.2.11→0.2.12、room-host 0.4.7→0.4.8;
+//     room-sandbox/index.html 里 room-character-store 0.2.6→0.2.7、新增 room-wardrobe.js 0.1.0、main.js pose90→pose91;
+//     main.js 里 RoomScene pose82→pose83; RoomScene 里 initial-state.json v=20→v=21。
+const CACHE_VERSION = 'v0.2.250.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -4267,6 +4280,7 @@ const URLS_TO_CACHE = [
   './room-sandbox/room/room-character-store.js',
   // 2026-12-14: 「在屋里调」的新模块 (DOM 图层 + 影院那套手势 + 缩放滑条)
   './room-sandbox/room/room-char-adjust.js',
+  './room-sandbox/room/room-wardrobe.js',
   './room-sandbox/room/room.css',
   './room-sandbox/vendor/phaser/phaser.min.js',
   './room-sandbox/room/data/bundle.json',

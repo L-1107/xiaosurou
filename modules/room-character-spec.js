@@ -221,6 +221,19 @@
     };
   }
 
+  // ---- 装扮 (2026-12-16) ----
+  //   「装扮」= 一整套图 (站立/走路/动作), 同一角色可以有多套 (原装 / 睡衣 / 夏装…)。
+  //   没传图的格子【自动回落】到原装同名那张 —— 回落是【每格独立】的:
+  //   装扮的 idle/down 传了 → 用这套的; walk 没传 → 用原装那张。
+  //   怎么落到引擎里: 装扮格的【专属路径】= outfitSlotPath(role, outfit, 原装路径)
+  //   (沙盒 room-character-store.js 的 apply 用同一个模板拼, 两边必须一致);
+  //   角色包里的帧路径在运行时按这个模板拼好: 有上传就用专属路径, 没有就用原装路径。
+  var OUTFIT_SLOT_PREFIX = 'outfit-slot/';
+
+  function outfitSlotPath(roleId, outfitId, defaultPath) {
+    return OUTFIT_SLOT_PREFIX + roleId + '/' + outfitId + '/' + defaultPath;
+  }
+
   function slotOf(roleId, group, dir, frameIndex, path, target, label, align, box, groupKey, anchor) {
     return {
       role: roleId,
@@ -247,7 +260,13 @@
    * 从角色包推出每个角色的上传清单。
    * @returns {{roles: Array<{id,label,displayName,slots:Array}>}}
    */
-  function buildSlots(pack, actionPack) {
+  function buildSlots(pack, actionPack, options) {
+    options = options || {};
+    // 2026-12-16: 装扮 ——
+    //   options.outfits  = 装扮表 { <role>: { list: [{id,name}], active } } (存 IndexedDB meta)
+    //   options.selected = 每角色当前选中的装扮 { <role>: <outfitId> } (可缺, 缺了用 meta.active)
+    var outfitMeta = options.outfits || {};
+    var selected = options.selected || {};
     var roles = [];
     if (!pack || !pack.roles) return { roles: roles };
     var canvases = pack.canvases || {};
@@ -261,22 +280,41 @@
       //   所以这里不再有角色被藏起来。这个开关留着: 以后有别的「画在画布里的小图」
       //   角色又没配 contentBox 时, 可以用它先藏起来。
       if (role.uploadHidden === true) return;
-      var outfitName = role.defaultOutfit || 'default';
-      var outfit = (role.outfits || {})[outfitName] || {};
+      var defaultOutfitName = role.defaultOutfit || 'default';
+      var meta = outfitMeta[roleId] || null;
+      var list = (meta && Array.isArray(meta.list) && meta.list.length)
+        ? meta.list.slice() : [{ id: defaultOutfitName, name: '原装' }];
+      if (!list.some(function (o) { return o && o.id === defaultOutfitName; })) {
+        list.unshift({ id: defaultOutfitName, name: '原装' });
+      }
+      var want = selected[roleId] || (meta && meta.active) || defaultOutfitName;
+      // 2026-12-16: 自己建的装扮不在 character-pack.json 里 (包 json 只有默认那套) ——
+      //   合法性按【装扮表 list】校验; 帧结构用默认那套的克隆 (每格换成专属路径, 见 addSlot)。
+      var outfitName = list.some(function (o) { return o && o.id === want; }) ? want : defaultOutfitName;
+      var outfit = (role.outfits || {})[outfitName] || (role.outfits || {})[defaultOutfitName] || {};
       var frames = outfit.frames || {};
+      var isAltOutfit = outfitName !== defaultOutfitName;
       var slots = [];
+      // 这一格进清单: 装扮格一律用【专属路径】(传没传都记在专属路径名下, 靠 fallbackPath 回落)。
+      function addSlot(group, dir, frameIndex, rawPath, target, label, align, box, groupKey, anchor) {
+        var slot = slotOf(roleId, group, dir, frameIndex, rawPath, target, label, align, box, groupKey, anchor);
+        slot.outfit = outfitName;
+        slot.fallbackPath = rawPath;
+        if (isAltOutfit) slot.path = outfitSlotPath(roleId, outfitName, rawPath);
+        slots.push(slot);
+      }
 
       // ---- 站立: 4 个方向
       Object.keys(frames.idle || {}).forEach(function (dir) {
-        slots.push(slotOf(
-          roleId, 'idle', dir, 0, frames.idle[dir],
+        addSlot(
+          'idle', dir, 0, frames.idle[dir],
           canvasSize(canvases, 'locomotion'),
           '站立 · ' + (DIR_LABELS[dir] || dir),
           canvasAlign(canvases, anchors, 'locomotion'),
           contentBoxOf(role, 'locomotion', false),
           'move',
           canvasAnchor(canvases, anchors, 'locomotion'),
-        ));
+        );
       });
 
       // ---- 走路: 4 个方向 × 3 帧 (帧号按数字排, 展示成「第1/2/3帧」)
@@ -291,15 +329,15 @@
           return na - nb;
         });
         keys.forEach(function (key, index) {
-          slots.push(slotOf(
-            roleId, 'walk', dir, index + 1, byFrame[key],
+          addSlot(
+            'walk', dir, index + 1, byFrame[key],
             canvasSize(canvases, 'locomotion'),
             '走路 · ' + (DIR_LABELS[dir] || dir) + ' 第' + (index + 1) + '帧',
             canvasAlign(canvases, anchors, 'locomotion'),
             contentBoxOf(role, 'locomotion', true),
             'move',
             canvasAnchor(canvases, anchors, 'locomotion'),
-          ));
+          );
         });
       });
 
@@ -309,15 +347,15 @@
         var value = frames.actions[action];
         if (typeof value !== 'string') return;   // work 是 {0:path,1:path}, 已跳过
         var canvasName = actionCanvases[action];
-        slots.push(slotOf(
-          roleId, 'action', action, 0, value,
+        addSlot(
+          'action', action, 0, value,
           canvasName === 'free' ? null : canvasSize(canvases, canvasName),
           ACTION_LABELS[action] || action,
           canvasName === 'free' ? 'bottom' : canvasAlign(canvases, anchors, canvasName),
           contentBoxOf(role, canvasName, false),
           'action:' + action,
           canvasAnchor(canvases, anchors, canvasName),
-        ));
+        );
       });
 
       roles.push({
@@ -325,6 +363,10 @@
         label: ROLE_LABELS[roleId] || roleId,
         displayName: role.displayName || roleId,
         slots: slots,
+        // 2026-12-16: 这个角色的装扮表 + 当前选中的那套
+        outfits: list,
+        outfit: outfitName,
+        defaultOutfit: defaultOutfitName,
       });
     });
 
@@ -365,6 +407,8 @@
     ACTION_LABELS: ACTION_LABELS,
     buildSlots: buildSlots,
     buildDuoSlots: buildDuoSlots,
+    outfitSlotPath: outfitSlotPath,
+    OUTFIT_SLOT_PREFIX: OUTFIT_SLOT_PREFIX,
     canvasAlign: canvasAlign,
     canvasAnchor: canvasAnchor,
     contentBoxOf: contentBoxOf,

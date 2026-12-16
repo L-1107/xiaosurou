@@ -995,6 +995,154 @@
     return out;
   }
 
+  // ---------------------------------------------------------------- 装扮 (2026-12-16)
+  //
+  // 【这是什么】
+  //   同一角色可以有好几套装扮 (原装 / 睡衣 / 夏装…), 每套是一整套图。
+  //   装扮表存在 RoomCharacterDB/meta (id = 'outfits'):
+  //     { id:'outfits', roles: { owner: { list:[{id,name}], active:'default' }, ... } }
+  //   每套里【上传过的格子】存在 frames 表, 路径 = 专属路径
+  //     outfit-slot/<roleId>/<outfitId>/<原装那张图的路径>
+  //   (跟 modules/room-character-spec.js 的 outfitSlotPath / 沙盒 room-character-store.js
+  //    同一个模板, 三处必须一致)。没传过的格子不存记录 → 屋里自动回落用原装那张。
+  //
+  // ⚠️ 默认那套 (id = 'default') 永远在 list 里、不能删 —— 回落要用它。
+  var OUTFITS_META_ID = 'outfits';
+  var OUTFIT_SLOT_PREFIX = 'outfit-slot/';
+
+  function outfitPrefixOf(roleId, outfitId) {
+    return OUTFIT_SLOT_PREFIX + roleId + '/' + outfitId + '/';
+  }
+
+  function newOutfitId() {
+    return 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function cloneOutfits(value) {
+    return JSON.parse(JSON.stringify(value || {}));
+  }
+
+  function getOutfits() {
+    return tx(STORE_META, 'readonly', function (os) { return os.get(OUTFITS_META_ID); })
+      .then(function (rec) {
+        var roles = (rec && rec.roles && typeof rec.roles === 'object') ? rec.roles : {};
+        return { roles: cloneOutfits(roles) };
+      })
+      .catch(function () { return { roles: {} }; });
+  }
+
+  function setOutfits(outfits) {
+    var record = {
+      id: OUTFITS_META_ID,
+      roles: cloneOutfits((outfits && outfits.roles) || {}),
+      updatedAt: Date.now(),
+    };
+    return tx(STORE_META, 'readwrite', function (os) { os.put(record); })
+      .then(function () { return record; });
+  }
+
+  function ensureRoleEntry(outfits, roleId, defaultId) {
+    var def = defaultId || 'default';
+    if (!outfits.roles || typeof outfits.roles !== 'object') outfits.roles = {};
+    var entry = outfits.roles[roleId];
+    if (!entry || typeof entry !== 'object') entry = { list: [], active: def };
+    if (!Array.isArray(entry.list)) entry.list = [];
+    if (!entry.list.some(function (o) { return o && o.id === def; })) {
+      entry.list.unshift({ id: def, name: '原装' });
+    }
+    if (!entry.active || !entry.list.some(function (o) { return o && o.id === entry.active; })) {
+      entry.active = def;
+    }
+    outfits.roles[roleId] = entry;
+    return entry;
+  }
+
+  async function createOutfit(roleId, name, defaultId) {
+    var outfits = await getOutfits();
+    var entry = ensureRoleEntry(outfits, roleId, defaultId);
+    var clean = String(name == null ? '' : name).trim().slice(0, 16) || '新装扮';
+    var item = { id: newOutfitId(), name: clean };
+    entry.list.push(item);
+    await setOutfits(outfits);
+    return { outfit: item, outfits: outfits };
+  }
+
+  async function renameOutfit(roleId, outfitId, name, defaultId) {
+    var outfits = await getOutfits();
+    var entry = ensureRoleEntry(outfits, roleId, defaultId);
+    var clean = String(name == null ? '' : name).trim().slice(0, 16);
+    if (!clean) return { outfits: outfits, changed: false };
+    var item = entry.list.find(function (o) { return o && o.id === outfitId; });
+    if (!item) return { outfits: outfits, changed: false };
+    item.name = clean;
+    await setOutfits(outfits);
+    return { outfits: outfits, changed: true };
+  }
+
+  async function setActiveOutfit(roleId, outfitId, defaultId) {
+    var outfits = await getOutfits();
+    var entry = ensureRoleEntry(outfits, roleId, defaultId);
+    if (!entry.list.some(function (o) { return o && o.id === outfitId; })) {
+      return { outfits: outfits, changed: false };
+    }
+    entry.active = outfitId;
+    await setOutfits(outfits);
+    return { outfits: outfits, changed: true };
+  }
+
+  function deleteFramesByPrefix(prefix) {
+    return tx(STORE_FRAMES, 'readwrite', function (os) {
+      var req = os.getAllKeys();
+      req.onsuccess = function () {
+        var keys = req.result || [];
+        keys.forEach(function (k) {
+          if (typeof k === 'string' && k.indexOf(prefix) === 0) os.delete(k);
+        });
+      };
+    }).then(function () { return true; }).catch(function () { return false; });
+  }
+
+  function deleteSourcesByPrefix(prefix) {
+    return srcTx('readwrite', function (os) {
+      var req = os.getAllKeys();
+      req.onsuccess = function () {
+        var keys = req.result || [];
+        keys.forEach(function (k) {
+          if (typeof k === 'string' && k.indexOf(prefix) === 0) os.delete(k);
+        });
+      };
+    }).then(function () { return true; }).catch(function () { return false; });
+  }
+
+  function deleteSlotLayoutsByPrefix(prefix) {
+    return tx(STORE_META, 'readwrite', function (os) {
+      var req = os.getAllKeys();
+      req.onsuccess = function () {
+        var keys = req.result || [];
+        keys.forEach(function (k) {
+          if (typeof k === 'string' && k.indexOf(SLOT_LAYOUT_PREFIX + prefix) === 0) os.delete(k);
+        });
+      };
+    }).then(function () { return true; }).catch(function () { return false; });
+  }
+
+  async function deleteOutfit(roleId, outfitId, defaultId) {
+    var def = defaultId || 'default';
+    var outfits = await getOutfits();
+    var entry = ensureRoleEntry(outfits, roleId, def);
+    if (outfitId === def) return { outfits: outfits, deleted: false };
+    var before = entry.list.length;
+    entry.list = entry.list.filter(function (o) { return !o || o.id !== outfitId; });
+    if (entry.list.length === before) return { outfits: outfits, deleted: false };
+    if (entry.active === outfitId) entry.active = def;
+    await setOutfits(outfits);
+    var prefix = outfitPrefixOf(roleId, outfitId);
+    try { await deleteFramesByPrefix(prefix); } catch (e) { /* ignore */ }
+    try { await deleteSourcesByPrefix(prefix); } catch (e) { /* ignore */ }
+    try { await deleteSlotLayoutsByPrefix(prefix); } catch (e) { /* ignore */ }
+    return { outfits: outfits, deleted: true };
+  }
+
   global.RoomCharacterStore = {
     DB_NAME: DB_NAME,
     DB_VERSION: DB_VERSION,
@@ -1024,6 +1172,17 @@
     deleteSlotLayout: deleteSlotLayout,
     deleteSlotLayouts: deleteSlotLayouts,
     listSlotLayouts: listSlotLayouts,
+    // 2026-12-16: 装扮
+    OUTFITS_META_ID: OUTFITS_META_ID,
+    OUTFIT_SLOT_PREFIX: OUTFIT_SLOT_PREFIX,
+    outfitPrefixOf: outfitPrefixOf,
+    newOutfitId: newOutfitId,
+    getOutfits: getOutfits,
+    setOutfits: setOutfits,
+    createOutfit: createOutfit,
+    renameOutfit: renameOutfit,
+    setActiveOutfit: setActiveOutfit,
+    deleteOutfit: deleteOutfit,
     SRC_DB_NAME: SRC_DB_NAME,
     SRC_DB_VERSION: SRC_DB_VERSION,
     SRC_STORE: SRC_STORE,

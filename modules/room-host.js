@@ -328,10 +328,16 @@
    *   原来这个入口在宿主的「外观设置」页里, 谁都找不到 (用户原话:
    *   「这个保存页弄到外观设置页里谁找得到」)。
    */
-  function openRoomCharacterSettings() {
+  function openRoomCharacterSettings(opts) {
     characterSettingsFromRoom = true;
     characterSettingsReturnScreen = currentScreenId();
     if (frame) closeGardenRoom();
+    // 2026-12-16: 衣柜弹窗里的「管理素材 →」会带 { role, outfit } 过来 ——
+    //   先把「我的人物」页预选到那个角色的那套装扮, 再切页。
+    var o = opts || {};
+    if (o.role && global.RoomCharacterUI && typeof global.RoomCharacterUI.preselect === 'function') {
+      try { global.RoomCharacterUI.preselect(o.role, o.outfit || ''); } catch (e) { /* ignore */ }
+    }
     if (typeof global.showScreen === 'function') global.showScreen('room-character-screen');
   }
 
@@ -348,6 +354,15 @@
       characterSettingsReturnScreen = '';
       // 先把宿主页面切回去, 再让小屋盖上来 (顺序反了会闪一下空屏)
       if (previous && typeof global.showScreen === 'function') global.showScreen(previous);
+      if (frame) {
+        // 2026-12-16: 在「我的人物」里上传的图 / 新建的装扮 → 小屋得重新读一遍才生效。
+        //   iframe 一直是活的 (只是藏成 1×1, 见 applyFrameVisibility) —— 角色包只在启动时
+        //   读一次 IndexedDB, 不重载的话回到小屋看到的还是老贴图 (换装/新素材都不生效)。
+        try {
+          ready = false;
+          frame.src = SANDBOX_URL;
+        } catch (e) { /* ignore */ }
+      }
       if (showGardenRoom()) return true;
     }
     if (typeof global.showScreen === 'function') global.showScreen('wallpaper-screen');
@@ -540,8 +555,8 @@
     } else if (d.type === 'room:closed') {
       closeGardenRoom();
     } else if (d.type === 'room:open-character-settings') {
-      // 小屋里点右上角的齿轮 → 打开宿主的「我的人物」页
-      openRoomCharacterSettings();
+      // 小屋里点右上角的齿轮 / 衣柜弹窗「管理素材」→ 打开宿主的「我的人物」页
+      openRoomCharacterSettings({ role: d.role, outfit: d.outfit });
     } else if (d.type === 'room:open-target') {
       // 小屋里点了「跳转类」家具 → 开对应的沙盒
       //   'cinema'  → 家庭影院沙盒 (书房墙上那台大电视)

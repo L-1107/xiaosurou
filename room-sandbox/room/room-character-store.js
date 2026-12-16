@@ -37,6 +37,15 @@
   var STORE_META = 'meta';
   var META_ID = 'identity';
 
+  // 2026-12-16: 装扮 —— 装扮表存在 meta (id = 'outfits'):
+  //   { id:'outfits', roles: { owner: { list:[{id,name}], active }, ... } }
+  // 每套里【上传过的格子】的帧存在 frames 表, 路径 = 专属路径:
+  //   outfit-slot/<roleId>/<outfitId>/<原装那张图的路径>
+  // (跟 modules/room-character-spec.js 的 outfitSlotPath / 宿主 room-character-store.js 同一模板)
+  // 没传过的格子不存记录 → 这里拼 pack 时那一格还是原装路径 → 自动回落用原装那张。
+  var OUTFITS_META_ID = 'outfits';
+  var OUTFIT_SLOT_PREFIX = 'outfit-slot/';
+
   // ---------------------------------------------------------------- IndexedDB
 
   var dbPromise = null;
@@ -110,6 +119,195 @@
         };
       })
       .catch(function () { return { ownerName: '', companionName: '', petName: '' }; });
+  }
+
+  // ---------------------------------------------------------------- 装扮 (2026-12-16)
+
+  var currentOutfits = {};
+  var currentPackRef = null;
+
+  function outfitSlotPath(roleId, outfitId, defaultPath) {
+    return OUTFIT_SLOT_PREFIX + roleId + '/' + outfitId + '/' + defaultPath;
+  }
+
+  function newOutfitId() {
+    return 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function readOutfitsMap() {
+    return tx(STORE_META, 'readonly', function (os) { return os.get(OUTFITS_META_ID); })
+      .then(function (rec) {
+        return (rec && rec.roles && typeof rec.roles === 'object') ? rec.roles : {};
+      })
+      .catch(function () { return {}; });
+  }
+
+  function writeOutfitsMap(map) {
+    var rec = {
+      id: OUTFITS_META_ID,
+      roles: JSON.parse(JSON.stringify(map || {})),
+      updatedAt: Date.now(),
+    };
+    return tx(STORE_META, 'readwrite', function (os) { os.put(rec); });
+  }
+
+  /** 把读出来的装扮表补齐: 每个角色都要有原装那套, active 必须合法。 */
+  function normalizeOutfits(pack, raw) {
+    var roles = (raw && raw.roles && typeof raw.roles === 'object') ? raw.roles : (raw || {});
+    var out = {};
+    Object.keys((pack && pack.roles) || {}).forEach(function (roleId) {
+      var role = pack.roles[roleId];
+      if (!role || !role.outfits) return;
+      var defId = role.defaultOutfit || Object.keys(role.outfits)[0] || 'default';
+      var entry = roles[roleId] || {};
+      var list = [];
+      if (Array.isArray(entry.list)) {
+        entry.list.forEach(function (o) {
+          if (!o || !o.id) return;
+          if (list.some(function (x) { return x.id === o.id; })) return;
+          list.push({ id: String(o.id), name: String(o.name || '装扮') });
+        });
+      }
+      if (!list.some(function (o) { return o.id === defId; })) {
+        list.unshift({ id: defId, name: '原装' });
+      }
+      var active = entry.active && list.some(function (o) { return o.id === entry.active; })
+        ? entry.active : defId;
+      out[roleId] = { list: list, active: active };
+    });
+    return out;
+  }
+
+  /**
+   * 一套装扮的帧表 = 原装那套的克隆; 每一格:
+   *   这个装扮格【传过图】(frames 里有专属路径的记录) → 用专属路径
+   *   没传过 → 用原装路径 (自动回落)
+   * 同一个原装路径 (别名, 例: read/work 指的就是 sit 那张) 映射到同一个目标 ——
+   * 装扮里传了「坐」, 看书/工作跟着一起换。
+   * frames 传 null = 不做替换 (运行时新建的装扮: 直接克隆当前 pack 里的路径)。
+   */
+  function cloneOutfitFrames(roleId, outfitId, defFrames, frames) {
+    var map = {};
+    function target(path) {
+      if (typeof path !== 'string' || !path) return path;
+      if (Object.prototype.hasOwnProperty.call(map, path)) return map[path];
+      var out = path;
+      if (frames) {
+        var synth = outfitSlotPath(roleId, outfitId, path);
+        var rec = frames[synth];
+        if (rec && rec.blob) out = synth;
+      }
+      map[path] = out;
+      return out;
+    }
+    function walk(value) {
+      if (typeof value === 'string') return target(value);
+      if (value && typeof value === 'object') {
+        var out = {};
+        Object.keys(value).forEach(function (k) { out[k] = walk(value[k]); });
+        return out;
+      }
+      return value;
+    }
+    return walk(defFrames || {});
+  }
+
+  /** 把装扮表里的新装扮注入角色包 (只加不删; 删由场景的 syncOutfitsFromMeta 管)。 */
+  function applyOutfits(pack, frames, meta) {
+    var count = 0;
+    Object.keys(pack.roles || {}).forEach(function (roleId) {
+      var role = pack.roles[roleId];
+      if (!role || !role.outfits) return;
+      var defId = role.defaultOutfit || Object.keys(role.outfits)[0] || 'default';
+      var defOutfit = role.outfits[defId];
+      if (!defOutfit) return;
+      var entry = meta && meta[roleId];
+      var list = (entry && Array.isArray(entry.list)) ? entry.list : [];
+      list.forEach(function (item) {
+        if (!item || !item.id || item.id === defId) return;
+        if (role.outfits[item.id]) return;
+        role.outfits[item.id] = {
+          frames: cloneOutfitFrames(roleId, item.id, defOutfit.frames, frames),
+        };
+        count += 1;
+      });
+    });
+    return count;
+  }
+
+  function activeOutfit(roleId) {
+    var entry = currentOutfits && currentOutfits[roleId];
+    return (entry && entry.active) || '';
+  }
+
+  function outfitMeta() {
+    return currentOutfits;
+  }
+
+  function outfitList(roleId) {
+    var entry = currentOutfits && currentOutfits[roleId];
+    return (entry && entry.list) || [];
+  }
+
+  async function setActiveOutfit(roleId, outfitId) {
+    var entry = currentOutfits[roleId];
+    if (!entry) return false;
+    if (!entry.list.some(function (o) { return o.id === outfitId; })) return false;
+    entry.active = outfitId;
+    await writeOutfitsMap(currentOutfits);
+    return true;
+  }
+
+  async function createOutfit(roleId, name) {
+    var entry = currentOutfits[roleId];
+    if (!entry) return null;
+    var clean = String(name == null ? '' : name).trim().slice(0, 16) || '新装扮';
+    var item = { id: newOutfitId(), name: clean };
+    entry.list.push(item);
+    await writeOutfitsMap(currentOutfits);
+    return item;
+  }
+
+  async function renameOutfit(roleId, outfitId, name) {
+    var entry = currentOutfits[roleId];
+    if (!entry) return null;
+    var item = entry.list.filter(function (o) { return o.id === outfitId; })[0];
+    if (!item) return null;
+    var clean = String(name == null ? '' : name).trim().slice(0, 16);
+    if (!clean) return null;
+    item.name = clean;
+    await writeOutfitsMap(currentOutfits);
+    return item;
+  }
+
+  function deleteKeysByPrefix(store, prefix) {
+    return tx(store, 'readwrite', function (os) {
+      var req = os.getAllKeys();
+      req.onsuccess = function () {
+        var keys = req.result || [];
+        keys.forEach(function (k) {
+          if (typeof k === 'string' && k.indexOf(prefix) === 0) os.delete(k);
+        });
+      };
+    }).then(function () { return true; }).catch(function () { return false; });
+  }
+
+  async function deleteOutfit(roleId, outfitId) {
+    var entry = currentOutfits[roleId];
+    if (!entry) return false;
+    var pack = currentPackRef || (global.ROOM_MCP_KIT_RUNTIME && global.ROOM_MCP_KIT_RUNTIME.characterPack);
+    var role = pack && pack.roles && pack.roles[roleId];
+    var defId = (role && role.defaultOutfit) || 'default';
+    if (outfitId === defId) return false;
+    var before = entry.list.length;
+    entry.list = entry.list.filter(function (o) { return o.id !== outfitId; });
+    if (entry.list.length === before) return false;
+    if (entry.active === outfitId) entry.active = defId;
+    await writeOutfitsMap(currentOutfits);
+    var prefix = outfitSlotPath(roleId, outfitId, '');
+    try { await deleteKeysByPrefix(STORE_FRAMES, prefix); } catch (e) { /* ignore */ }
+    try { await deleteKeysByPrefix(STORE_META, 'slotlayout:' + prefix); } catch (e) { /* ignore */ }
+    return true;
   }
 
   // ---------------------------------------------------------------- 覆盖贴图
@@ -304,6 +502,15 @@
               : state.id === 'pet' ? currentIdentity.petName
                 : '';
           if (name) state.displayName = name;
+          // 2026-12-16: 装扮 —— 种子里的 clothes 都是 "default",
+          //   这里改成用户【当前穿着的那套】(存在装扮表 meta.active)。
+          var pack = currentPackRef
+            || (global.ROOM_MCP_KIT_RUNTIME && global.ROOM_MCP_KIT_RUNTIME.characterPack);
+          var role = pack && pack.roles && pack.roles[state.id];
+          if (role && role.outfits) {
+            var active = activeOutfit(state.id);
+            if (active && role.outfits[active]) state.clothes = active;
+          }
         }
       } catch (e) { /* ignore */ }
       return orig.call(this, state);
@@ -361,12 +568,20 @@
   async function apply(runtime) {
     var pack = runtime && runtime.characterPack;
     if (!pack) return { replaced: 0, ownerName: '', companionName: '' };
+    var resultOutfitCount = 0;
 
     var frames = {};
     var rows = await readAllFrames();
     rows.forEach(function (rec) {
       if (rec && rec.path && rec.blob) frames[rec.path] = rec;
     });
+
+    // 2026-12-16: 装扮 —— 先把用户自己建的几套装扮注入角色包 (帧 = 原装克隆,
+    //   传过图的格子换成专属路径), 之后 overrideFrames 会把专属路径换成 blob URL。
+    currentPackRef = pack;
+    var outfitRaw = await readOutfitsMap();
+    currentOutfits = normalizeOutfits(pack, outfitRaw);
+    resultOutfitCount = applyOutfits(pack, frames, currentOutfits);
 
     // 2026-12-14: 用户调过的每张图大小/位置 (单张级)
     var layouts = await readSlotLayouts();
@@ -424,5 +639,18 @@
     readFrame: readFrame,
     pathMap: pathMap,
     normalizeIdentity: normalizeIdentity,
+    // 2026-12-16: 装扮
+    OUTFITS_META_ID: OUTFITS_META_ID,
+    OUTFIT_SLOT_PREFIX: OUTFIT_SLOT_PREFIX,
+    outfitSlotPath: outfitSlotPath,
+    outfitMeta: outfitMeta,
+    outfitList: outfitList,
+    activeOutfit: activeOutfit,
+    setActiveOutfit: setActiveOutfit,
+    createOutfit: createOutfit,
+    renameOutfit: renameOutfit,
+    deleteOutfit: deleteOutfit,
+    cloneOutfitFrames: cloneOutfitFrames,
+    normalizeOutfits: normalizeOutfits,
   };
 })(window);

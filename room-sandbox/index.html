@@ -103,17 +103,21 @@
        宿主「我的人物」设置页把图压缩好存进 IndexedDB (RoomCharacterDB),
        小屋跟宿主同源 → 这里直接读, 把角色包里的贴图换成用户的 (blob: URL)。
        必须在 main.js 之前加载: main.js 建场景前要调 RoomCharacterStore.apply()。 -->
-  <script src="room/room-character-store.js?v=0.2.6"></script>
+  <script src="room/room-character-store.js?v=0.2.7"></script>
   <!-- 2026-12-14 重做: 「在屋里调」—— 把那一张图贴成一层浮在画面上的 DOM 图层,
        拖动/缩放照抄家庭影院 (modules/cinema-room.js): 单指拖动 + 双指捏合 + 缩放滑条。
        必须在 main.js 之前加载 (main.js 收到 charAdjust 命令时就要用它)。 -->
   <script src="room/room-char-adjust.js?v=0.2.0"></script>
+  <!-- 2026-12-16: 衣柜弹窗 (卧室衣柜点一下弹出来) —— 按角色分区显示装扮卡片 (正面站立预览图),
+       点卡片立刻原地换装, 卡片右上角铅笔改名/删除, 末尾「＋ 新建装扮」。纯 DOM 浮层, 样式在 js 里注入。
+       事件: 监听 room:open-panel {panel:'wardrobe'}; 用 window.__roomScene.setCharacterOutfit / RoomCharacterStore 装扮表。 -->
+  <script src="room/room-wardrobe.js?v=0.1.0"></script>
   <!-- 2026-12-08: 小屋里的聊天输入条 (只有一条窄窄的输入框)。
        说的话不再进消息面板 —— 直接冒成头顶气泡 (你打的字从你自己头顶冒,
        AI 的话从 AI 头顶冒)。消息走 parent.postMessage 给 330 宿主,
        宿主写进主聊天历史再叫 AI 回来。 -->
   <script src="room/room-chat.js?v=0.2.0"></script>
-  <script type="module" src="room/main.js?v=pose90"></script>
+  <script type="module" src="room/main.js?v=pose91"></script>
   <!-- 📌 2026-12-07: 本地文件版 (file://) 的降级方案已做完但暂时挂着 ——
        file:// 下 <script type="module"> 会被 CORS 拦死 (origin=null), 数据也不能 fetch 本地文件。
        方案: 三个 module 拼 classic bundle + 数据内联 + 图片转 data: URI。

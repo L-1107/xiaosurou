@@ -427,7 +427,8 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-15: 客厅吧凳 / 厨房橱柜 / 宠物窝的位置固定成用户摆好的那版 → v=16 破缓存
       // 2026-12-15: 客厅加「做饭」交互 (橱柜 interactions/interactionSlots) → v=17 破缓存
       // 2026-12-15: 客厅地图 walls 第 36..39 行补成墙 (可走区对齐地板线) + 4 个门 approach y 37->40 → v=18 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=20`);
+      // 2026-12-16: 卧室衣柜加 openPanel:"wardrobe" (点它弹衣柜弹窗) → v=21 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=21`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -467,17 +468,26 @@ export class RoomScene extends Phaser.Scene {
         this.load.image(duoKey, item.path);
       }
     }
+    // 2026-12-16: 装扮 —— 新装扮里没传图的格子【回落】到原装那张 (贴图 key 也解析成原装的 key,
+    //   见 characterTextureKey), 所以同一个 key 会被走到两次。Phaser 同一个 key 加载两遍会重复
+    //   注册, 这里只加载一次 (先到先得: 默认装扮排在最前面, 它的 key 就是回落后的那个 key)。
+    const queuedCharacterKeys = new Set();
+    const loadCharacterTexture = (key, path) => {
+      if (queuedCharacterKeys.has(key)) return;
+      queuedCharacterKeys.add(key);
+      this.load.image(key, path);
+    };
     for (const [id, role] of Object.entries(this.characterPack.roles)) {
       for (const [outfitId, outfit] of Object.entries(role.outfits)) {
         for (const direction of DIRECTIONS) {
-          this.load.image(
+          loadCharacterTexture(
             this.characterTextureKey(id, direction, "idle", outfitId),
             this.characterFramePath(outfit, "idle", direction),
           );
           // 走路帧按 pack 里的键加载 —— pack 就是"有哪些帧"的唯一事实源,
           // 不用再遍历一份写死的帧号表 (素材已经裁到每方向 3 张)。
           for (const frame of this.walkFrameKeysOf(outfit, direction)) {
-            this.load.image(
+            loadCharacterTexture(
               this.characterTextureKey(id, direction, frame, outfitId),
               this.characterFramePath(outfit, "walk", direction, frame),
             );
@@ -496,7 +506,7 @@ export class RoomScene extends Phaser.Scene {
         for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook"]) {
           const path = this.characterActionPathIfPresent(outfit, pose);
           if (!path) continue;
-          this.load.image(
+          loadCharacterTexture(
             this.characterActionTextureKey(id, pose, null, outfitId),
             path,
           );
@@ -509,7 +519,7 @@ export class RoomScene extends Phaser.Scene {
         for (const frame of ["0", "1"]) {
           const workPath = this.characterActionPathIfPresent(outfit, "work", frame);
           if (!workPath) continue;
-          this.load.image(
+          loadCharacterTexture(
             this.characterActionTextureKey(id, "work", frame, outfitId),
             workPath,
           );
@@ -832,6 +842,10 @@ export class RoomScene extends Phaser.Scene {
    * 调用后 Scene 回到"无房间"状态,可以再调用 loadRoomData() 加载新房间。
    */
   cleanupRoom() {
+    // 2026-12-16: 换房 / 重建房间 → 把打开的弹窗 (衣柜…) 收掉
+    try {
+      window.dispatchEvent(new CustomEvent("room:close-panel", { detail: { reason: "room-cleanup" } }));
+    } catch (e) { /* ignore */ }
     // 1. 销毁 actors (含 collider, sprite, label, actionBadge)
     for (const actor of this.actors.values()) {
       if (actor.wallCollider) {
@@ -2210,6 +2224,11 @@ export class RoomScene extends Phaser.Scene {
         this.openFurnitureTarget(state.id, state.openTarget);
         return;
       }
+      // 2026-12-16: 弹窗类家具 (卧室衣柜) —— 点了直接弹面板, 不弹操作菜单
+      if (state.openPanel) {
+        this.openFurniturePanel(state.id, state.openPanel);
+        return;
+      }
       this.showFurnitureActions(state.id);
     });
 
@@ -3251,6 +3270,18 @@ export class RoomScene extends Phaser.Scene {
     }));
   }
 
+  /**
+   * 「弹窗类」家具 (2026-12-16: 卧室衣柜) —— 点了直接弹对应面板 (HTML 浮层, 由 room-wardrobe.js 画)。
+   * 跟「跳转类」(openFurnitureTarget) 一个思路: 不让角色走过去演动作, 也不弹操作菜单。
+   * 种子 initial-state.json 里给家具写 openPanel: "wardrobe" 即可。
+   */
+  openFurniturePanel(furnitureId, panel) {
+    this.closeFurnitureActions();
+    window.dispatchEvent(new CustomEvent("room:open-panel", {
+      detail: { furnitureId, panel },
+    }));
+  }
+
   showFurnitureActions(furnitureId) {
     this.lastShowFurnitureActionsAt = performance.now();   // 标记最近弹过菜单, endCameraGesture 短期内不关
     const entry = this.furniture.get(furnitureId);
@@ -4169,6 +4200,10 @@ export class RoomScene extends Phaser.Scene {
     this.targetMarker?.setVisible(false);
 
     if (this.buildMode) {
+      // 2026-12-16: 进建造模式先把弹窗 (衣柜…) 收掉, 免得挡住拖家具
+      try {
+        window.dispatchEvent(new CustomEvent("room:close-panel", { detail: { reason: "build-mode" } }));
+      } catch (e) { /* ignore */ }
       for (const actor of this.actors.values()) {
         actor.pendingInteraction = null;
         this.releaseActorSlot(actor);
@@ -5424,13 +5459,145 @@ export class RoomScene extends Phaser.Scene {
     return role?.defaultOutfit || Object.keys(role?.outfits ?? {})[0];
   }
 
+  /**
+   * 装扮表变了 (衣柜弹窗里新建 / 删除装扮) → 把角色包里的 outfits 跟装扮表对齐 (2026-12-16)。
+   *   · 新装扮: 帧 = 克隆默认装扮 (没传图的格子 = 回落, 贴图 key 解析成默认那张);
+   *   · 已经删掉的装扮: 从角色包移除; 身上还穿着它的角色退回默认装扮并立刻重刷贴图。
+   * 不重新加载贴图: 回落格子的贴图 key 本来就用默认那张 (见 characterTextureKey)。
+   */
+  syncOutfitsFromMeta() {
+    const store = globalThis.RoomCharacterStore;
+    const pack = this.characterPack;
+    if (!store || typeof store.outfitMeta !== "function" || !pack?.roles) return 0;
+    const meta = store.outfitMeta() || {};
+    let changed = 0;
+    for (const [roleId, role] of Object.entries(pack.roles)) {
+      if (!role || !role.outfits) continue;
+      const defId = this.outfitDefaultId(roleId);
+      const defOutfit = role.outfits[defId];
+      if (!defOutfit) continue;
+      const entry = meta[roleId];
+      const list = (entry && Array.isArray(entry.list) && entry.list.length)
+        ? entry.list : [{ id: defId }];
+      const keep = new Set(list.map((item) => item && item.id).filter(Boolean));
+      keep.add(defId);
+      for (const outfitId of Object.keys(role.outfits)) {
+        if (keep.has(outfitId)) continue;
+        delete role.outfits[outfitId];
+        changed += 1;
+      }
+      for (const outfitId of keep) {
+        if (outfitId === defId || role.outfits[outfitId]) continue;
+        const frames = typeof store.cloneOutfitFrames === "function"
+          ? store.cloneOutfitFrames(roleId, outfitId, defOutfit.frames, null)
+          : JSON.parse(JSON.stringify(defOutfit.frames));
+        role.outfits[outfitId] = { frames };
+        changed += 1;
+      }
+      for (const actor of this.actors.values()) {
+        if (actor.state?.id !== roleId) continue;
+        if (role.outfits[actor.state.clothes]) continue;
+        actor.state.clothes = defId;
+        this.applyActorOutfitVisual(actor);
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * 换装 (2026-12-16): 衣柜里点一张卡片 → 立刻原地换掉, 不走过去、无动画。
+   * 只改「当前这间房里这个角色」的贴图 + 把「穿哪套」记到装扮表 (meta.active,
+   * 换房间 / 下次进小屋由 createActor 钩子接着穿上)。
+   */
+  setCharacterOutfit(roleId, outfitId) {
+    const role = this.characterPack?.roles?.[roleId];
+    if (!role?.outfits?.[outfitId]) return false;
+    const store = globalThis.RoomCharacterStore;
+    if (store && typeof store.setActiveOutfit === "function") {
+      try {
+        const p = store.setActiveOutfit(roleId, outfitId);
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch (e) { /* ignore */ }
+    }
+    const actor = this.actors.get(roleId);
+    if (actor) {
+      actor.state.clothes = outfitId;
+      this.applyActorOutfitVisual(actor);
+    }
+    this.publishState();
+    return true;
+  }
+
+  /** 按【当前穿的装扮】把角色的贴图重刷一遍 (站着 / 走着 / 在家具上做动作各管各的)。 */
+  applyActorOutfitVisual(actor) {
+    if (!actor || !actor.sprite) return;
+    if (actor.activeFurnitureAction && actor.activeFurnitureAction.furnitureId) {
+      this.refreshFurnitureActionVisual(actor.activeFurnitureAction.furnitureId);
+      return;
+    }
+    const id = actor.state.id;
+    const dir = actor.state.direction || "down";
+    if (actor.path && actor.path.length > 0) {
+      const seq = this.walkPlaySequence(id, dir);
+      const idx = Math.max(0, Math.min(actor.walkFrame || 0, seq.length - 1));
+      this.setActorTexture(actor, this.characterTextureKey(id, dir, seq[idx]), true);
+    } else {
+      this.setActorTexture(actor, this.characterTextureKey(id, dir, "idle"), false);
+    }
+    this.syncActorDecorations(actor);
+  }
+
+  /**
+   * 2026-12-16: 装扮 —— 默认那套的 id (回落用它的贴图)。
+   */
+  outfitDefaultId(id) {
+    const role = this.characterPack?.roles?.[id];
+    return role?.defaultOutfit || Object.keys(role?.outfits ?? {})[0] || "default";
+  }
+
+  /**
+   * 这一格在 outfitId 这套里是不是【回落】= 没传图、路径跟默认装扮那一格一模一样。
+   * 是回落 → 贴图 key 解析成默认装扮那张 (不用给它单独加载/存一份贴图)。
+   */
+  outfitSlotFallsBack(id, outfitId, pathOf) {
+    if (!outfitId) return false;
+    const role = this.characterPack?.roles?.[id];
+    const defId = this.outfitDefaultId(id);
+    if (!role || outfitId === defId) return false;
+    const a = role.outfits?.[outfitId];
+    const b = role.outfits?.[defId];
+    if (!a || !b) return false;
+    const pa = pathOf(a);
+    const pb = pathOf(b);
+    return typeof pa === "string" && pa !== "" && pa === pb;
+  }
+
   characterTextureKey(id, direction, frame, outfitId = null) {
-    const outfit = this.characterOutfitId(id, outfitId);
+    let outfit = this.characterOutfitId(id, outfitId);
+    const isIdle = frame === "idle";
+    // 2026-12-16: 新装扮没传图的格子 → 回落用默认装扮那张 (同一张贴图, 只是换装后显示原装图)
+    if (this.outfitSlotFallsBack(id, outfit, (o) => {
+      if (isIdle) return o?.frames?.idle?.[direction];
+      const walk = o?.frames?.walk;
+      if (typeof walk === "string") return walk;
+      return walk?.[direction]?.[frame];
+    })) {
+      outfit = this.outfitDefaultId(id);
+    }
     return `character-${id}-${outfit}-${direction}-${frame}`;
   }
 
   characterActionTextureKey(id, pose, frame = null, outfitId = null) {
-    const outfit = this.characterOutfitId(id, outfitId);
+    let outfit = this.characterOutfitId(id, outfitId);
+    if (this.outfitSlotFallsBack(id, outfit, (o) => {
+      const actions = o?.frames?.actions;
+      if (typeof actions === "string") return actions;
+      const value = actions?.[pose];
+      if (typeof value === "string") return value;
+      return (frame === null || frame === undefined) ? null : value?.[frame];
+    })) {
+      outfit = this.outfitDefaultId(id);
+    }
     return `character-${id}-${outfit}-${pose}${frame === null ? "" : `-${frame}`}`;
   }
 

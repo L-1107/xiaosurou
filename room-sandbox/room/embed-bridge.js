@@ -84,6 +84,23 @@
     });
   }
 
+  // ---------------------------------------------------------------- 衣柜弹窗「管理素材」
+
+  /**
+   * 衣柜弹窗里的「管理素材 →」(2026-12-16) → 让宿主打开「我的人物」页,
+   * 并预选到那个角色的那套装扮 (宿主那边 RoomCharacterUI.preselect)。
+   */
+  function wireWardrobeManage() {
+    globalThis.addEventListener('room:request-character-settings', function (event) {
+      var detail = (event && event.detail) || {};
+      postToHost({
+        type: 'room:open-character-settings',
+        role: String(detail.role || ''),
+        outfit: String(detail.outfit || ''),
+      });
+    });
+  }
+
   // ---------------------------------------------------------------- 命令执行
 
   /**
@@ -231,4 +248,5 @@
   document.addEventListener('DOMContentLoaded', wireCharacterGear);
   setTimeout(wireCharacterGear, 300);
   wireOpenTarget();
+  wireWardrobeManage();
 })();

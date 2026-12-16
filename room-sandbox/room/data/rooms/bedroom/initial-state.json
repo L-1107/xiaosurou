@@ -334,6 +334,7 @@
       "type": "furniture",
       "interactiveLayer": "back",
       "interactions": [],
+      "openPanel": "wardrobe",
       "layers": [
         {
           "id": "back",
