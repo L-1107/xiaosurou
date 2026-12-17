@@ -4139,7 +4139,21 @@
 //     · room-pet-proactive.js petRoomContext(): 同样处理 (猫的自主巡视)。
 //   ?v= bump: index.html 里 room-host.js 0.4.9->0.4.10, room-pet-proactive.js 0.2.6->0.2.7。
 //   ⚠️ CACHE_VERSION 必须 bump: 这两个模块都在预缓存清单里。
-const CACHE_VERSION = 'v0.2.255.0';
+// v0.2.256.0 (2026-12-17): 花园小屋「刷新后动作/状态被重置」——
+//   症状: 用户报「离开小屋或者上传了图片之后小屋会刷新一次, 刷新之后大家的动作和状态就变了,
+//          比如明明之前是睡床上的, 刷新进来这个状态就打断了, 人就呆站着了」。
+//   根因 (探针 _reports/probe_reload_state.mjs 实测):
+//     · room-sandbox/room/RoomServiceClient.js 的 captureSceneState():
+//       【位置】那层有 `if (roomId && this.capturing)` 保护 (防止「场景刚建好时的种子位置」
+//       覆盖本地记着的「上次站的位置」), 但【动作 + 正坐在哪件家具上】那层漏了同一个保护
+//       → 页面刚起来那一次 publishState (idle) 把本地记着的「正在睡觉 / 坐着」覆盖掉
+//       → 之后 connect() 拿 authority 快照时已经没有「坐哪件家具」可还原 → 人就呆站着。
+//   改法: 把动作/家具那一段也放进 `if (this.capturing)` 里 (跟位置同一个保护)。
+//          巡视 AI 下命令改状态走正常路径 → 行为不变。
+//   ?v= bump: room-sandbox/room/main.js 里 RoomServiceClient.js store9->store10;
+//             room-sandbox/index.html 里 main.js pose92->pose93。
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/ 在预缓存清单里 (cache-first, 不 bump 就发旧的)。
+const CACHE_VERSION = 'v0.2.256.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -247,23 +247,32 @@ export class RoomServiceClient {
         record.direction = character.direction;
         changed = true;
       }
-      const activity = ACTIVITY_BY_ACTION[character.action] ?? character.action ?? "idle";
-      if (record.activity !== activity) {
-        record.activity = activity;
-        changed = true;
-      }
-      // 角色正坐在哪件家具上 (RoomScene.executeFurnitureAction 写进 actor.state)。
-      // 刷新后要靠它把「坐着」这个动作还原出来。
-      const furnitureId = character.active_furniture_id ?? null;
-      const interaction = character.interaction ?? null;
-      const slotId = character.slot_id ?? null;
-      if (furnitureId !== record.active_furniture_id
-        || interaction !== record.interaction
-        || slotId !== record.slot_id) {
-        record.active_furniture_id = furnitureId;
-        record.interaction = interaction;
-        record.slot_id = slotId;
-        changed = true;
+      // ⚠️ 2026-12-17: 【动作 + 正坐在哪件家具上】也必须等 capturing 打开才采 ——
+      //   场景刚建好时角色站在种子位置、动作是 idle, 那一次 publishState 如果被采下来,
+      //   就会把本地记着的「正在睡觉 / 坐着」覆盖成 idle ——
+      //   → 后面 connect() 拿 authority 快照时已经没有「坐哪件家具」可还原了,
+      //     表现就是用户说的「明明之前是睡床上的, 刷新进来就呆站着了」。
+      //   位置那层本来就有这个保护 (上面的 if (roomId && this.capturing)), 动作这层以前漏了。
+      //   巡视 AI 下命令改状态走正常路径 (capturing 早就开着) → 行为一个字没变。
+      if (this.capturing) {
+        const activity = ACTIVITY_BY_ACTION[character.action] ?? character.action ?? "idle";
+        if (record.activity !== activity) {
+          record.activity = activity;
+          changed = true;
+        }
+        // 角色正坐在哪件家具上 (RoomScene.executeFurnitureAction 写进 actor.state)。
+        // 刷新后要靠它把「坐着」这个动作还原出来。
+        const furnitureId = character.active_furniture_id ?? null;
+        const interaction = character.interaction ?? null;
+        const slotId = character.slot_id ?? null;
+        if (furnitureId !== record.active_furniture_id
+          || interaction !== record.interaction
+          || slotId !== record.slot_id) {
+          record.active_furniture_id = furnitureId;
+          record.interaction = interaction;
+          record.slot_id = slotId;
+          changed = true;
+        }
       }
     }
 
