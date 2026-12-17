@@ -4088,7 +4088,22 @@
 //     room-character-store 0.1.8→0.1.9、room-character-ui 0.2.11→0.2.12、room-host 0.4.7→0.4.8;
 //     room-sandbox/index.html 里 room-character-store 0.2.6→0.2.7、新增 room-wardrobe.js 0.1.0、main.js pose90→pose91;
 //     main.js 里 RoomScene pose82→pose83; RoomScene 里 initial-state.json v=20→v=21。
-const CACHE_VERSION = 'v0.2.250.0';
+// v0.2.251.0 (2026-12-17): 花园小屋「家具点击热区收窄」——
+//   症状: 用户报「卧室的地毯/床点击范围太大, 前后左右点哪里都弹坐下/休息/睡觉,
+//          小人想在屋里走动一下都没有下脚的点」。
+//   根因: 家具 sprite 的命中区是【整个矩形】。地毯那张图 571x371 全是可点的
+//         (它连 solid 都没有 -> furniturePointIsSolid 直接 return true),
+//         床那张图 536x468 而 footprint 只有底下 416x128 一条,
+//         床头/床垫整片都在 footprint 之外 -> 同样被当成实心。
+//   改法: 新增家具可选字段 hitRect (交互层贴图的像素矩形, 左上角原点),
+//         RoomScene.furnitureHitRectWorld() 换算成世界矩形,
+//         furniturePointIsInteractive() 用它【替代】solid 判据 (solid 是碰撞, 不动)。
+//         床只留床头(含枕头)那一块, 地毯只留中间花徽章那一块; 没写 hitRect 的家具行为不变。
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html / RoomScene.js /
+//     bedroom/initial-state.json 都在预缓存清单里。
+//   ?v= bump: room-sandbox/index.html 里 main.js pose91→pose92;
+//     main.js 里 RoomScene pose83→pose84; RoomScene 里 initial-state.json v=21→v=22。
+const CACHE_VERSION = 'v0.2.251.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

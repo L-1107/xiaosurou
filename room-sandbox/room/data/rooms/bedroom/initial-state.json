@@ -75,6 +75,12 @@
         "width": 22,
         "height": 14
       },
+      "hitRect": {
+        "x": 115,
+        "y": 60,
+        "width": 125,
+        "height": 100
+      },
       "blocking": false,
       "default_position": {
         "x": 860,
@@ -147,6 +153,12 @@
         "y": 51,
         "width": 26,
         "height": 8
+      },
+      "hitRect": {
+        "x": 95,
+        "y": 0,
+        "width": 345,
+        "height": 215
       },
       "asset": "pink-european-bed",
       "type": "furniture",

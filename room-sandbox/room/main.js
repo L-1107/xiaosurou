@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose83";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose84";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store9";
 
 const Phaser = globalThis.Phaser;

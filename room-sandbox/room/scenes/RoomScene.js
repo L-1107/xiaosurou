@@ -428,7 +428,7 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-15: 客厅加「做饭」交互 (橱柜 interactions/interactionSlots) → v=17 破缓存
       // 2026-12-15: 客厅地图 walls 第 36..39 行补成墙 (可走区对齐地板线) + 4 个门 approach y 37->40 → v=18 破缓存
       // 2026-12-16: 卧室衣柜加 openPanel:"wardrobe" (点它弹衣柜弹窗) → v=21 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=21`);
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=22`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -694,10 +694,24 @@ export class RoomScene extends Phaser.Scene {
     this.input.on("pointerup", (pointer) => {
       if (this.charAdjust) { return; }
       this.endCameraGesture(pointer);
+      // 🔴 2026-12-17: clickingFurniture 旗标必须在【每次 pointerup】后清掉。
+      //
+      // 为什么不能只靠 endCameraGesture 里清:
+      //   家具 sprite 的 pointerdown 调了 event.stopPropagation() -> Phaser 不再把
+      //   这次 pointerdown 派给场景级监听 -> beginCameraGesture 没跑 ->
+      //   cameraPointers 里没有这个 pointer -> endCameraGesture 第一行就 return 了。
+      //   而 clickingFurniture 是在【家具的 pointerdown】里置 true 的, 原本靠
+      //   endCameraGesture 主体里那一行清 —— 现在那行走不到, 旗标就一直 true。
+      //   后果: 点了家具之后再点地板, 这一次也会被当成「被家具吃掉的点击」丢掉 ->
+      //   小人点一下地板不走, 得点两下 (用户报「没地方下脚」时一起挖出来的)。
+      //
+      // 旗标要表达的是「**这一次**点击被家具消费了」, 生命周期到本次 pointerup 为止。
+      this.clickingFurniture = false;
     });
     this.input.on("pointerupoutside", (pointer) => {
       if (this.charAdjust) { return; }
       this.endCameraGesture(pointer, true);
+      this.clickingFurniture = false;
     });
     this.input.on("wheel", (pointer, _objects, _deltaX, deltaY) => {
       this.handleCameraWheel(pointer, deltaY);
@@ -2211,10 +2225,13 @@ export class RoomScene extends Phaser.Scene {
       // 把这次点击吃掉了 -> endCameraGesture 不再调 handleGroundClick
       // -> 点空白等于点家具 -> 小人永远走不过去。
       //
-      // 修法: 落点在贴图的**透明区**时不吃这次点击, 让它落到地板上。
-      // 判据用 solid 遮罩 —— 和「哪里能走」是同一份数据, 保证点击判定与寻路一致。
+      // 修法: 落点不在这件家具的【可点区域】时不吃这次点击, 让它落到地板上。
+      // 可点区域分两种 (见 furniturePointIsInteractive):
+      //   ① 家具写了 hitRect (照着交互层贴图像素量的矩形) -> 就按那个矩形判。
+      //      2026-12-17 用户报「卧室地毯/床点哪儿都弹坐下, 小人没地方下脚」。
+      //   ② 没写 hitRect -> 用 solid 遮罩 (和「哪里能走」是同一份数据)。
       const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-      if (!this.furniturePointIsSolid(state, worldPoint)) return;
+      if (!this.furniturePointIsInteractive(state, worldPoint, sprite)) return;
       event?.stopPropagation();
       this.clickingFurniture = true;        // 标记本次 click 是家具, endCameraGesture 别关菜单
       // 2026-12-12: 「跳转类」家具 (书房墙上那台大电视) ——
@@ -4624,6 +4641,84 @@ export class RoomScene extends Phaser.Scene {
     const cell = rows[row]?.[column];
     if (cell === undefined) return true;
     return cell === "1";
+  }
+
+  /**
+   * 家具的【点击热区】换算成世界坐标矩形 (2026-12-17)。
+   *
+   * 【为什么要有】
+   *   家具 sprite 的命中区是**整个矩形**: 贴图里透明的像素、以及贴图画到
+   *   footprint 之外的部分, 全都点得到。所以一大块地毯铺在地上, 点哪都像
+   *   点家具 —— 家具菜单弹出来, 小人就“没地方下脚”了 (用户 2026-12-17 报)。
+   *
+   * 【怎么定】
+   *   种子 initial-state.json 里给家具写 hitRect = 交互层贴图的**像素矩形**
+   *   (左上角原点, 单位=贴图像素): {x, y, width, height}。
+   *   床只写床头那一块, 地毯只写中间花徽章那一块。
+   *   没写 hitRect 的家具 -> 沿用原来的 solid 遮罩判据 (行为不变)。
+   *
+   * 【和 solid 的分工】
+   *   solid  = 哪里是实心的 (碰撞 / 占地 / 寻路), 改它会改玩法;
+   *   hitRect = 哪里能点 (纯交互), 两者互不干扰。
+   *   所以这里 hitRect 是【替代】判据, 不是和 solid 求交 ——
+   *   床的床头在 footprint 之外, 求交的话床头永远点不到。
+   *
+   * @param {object} state 家具状态 (种子 initial-state.json 里的那一件)
+   * @param {Phaser.GameObjects.Image} sprite 交互层 sprite
+   * @returns {{left:number,right:number,top:number,bottom:number}|null}
+   */
+  furnitureHitRectWorld(state, sprite) {
+    const rect = state?.hitRect;
+    if (!rect || typeof rect !== "object") return null;
+    const rx = Number(rect.x);
+    const ry = Number(rect.y);
+    const rw = Number(rect.width);
+    const rh = Number(rect.height);
+    if (!Number.isFinite(rx) || !Number.isFinite(ry)) return null;
+    if (!Number.isFinite(rw) || !Number.isFinite(rh) || rw <= 0 || rh <= 0) return null;
+    if (!sprite) return null;
+
+    // 贴图原始尺寸 (像素) —— hitRect 是照着贴图像素量的。
+    const source = sprite.texture && typeof sprite.texture.getSourceImage === "function"
+      ? sprite.texture.getSourceImage()
+      : null;
+    const texW = (sprite.frame && sprite.frame.width) || (source && source.width) || 0;
+    const texH = (sprite.frame && sprite.frame.height) || (source && source.height) || 0;
+    if (!texW || !texH) return null;
+
+    // 层 sprite 的 origin 是 (0.5, 1) = 底边中点。贴图像素 (u,v) -> 世界坐标:
+    //   x = sprite.x + (u - texW/2) * scaleX
+    //   y = sprite.y - displayHeight/2 + (v - texH/2) * scaleY
+    // scaleX/scaleY 可能是负数 (左右/上下镜像), 所以最后统一取 min/max。
+    const scaleX = sprite.scaleX || 1;
+    const scaleY = sprite.scaleY || 1;
+    const halfH = sprite.displayHeight / 2;
+    const left = sprite.x + (rx - texW / 2) * scaleX;
+    const right = sprite.x + (rx + rw - texW / 2) * scaleX;
+    const top = sprite.y - halfH + (ry - texH / 2) * scaleY;
+    const bottom = sprite.y - halfH + (ry + rh - texH / 2) * scaleY;
+    return {
+      left: Math.min(left, right),
+      right: Math.max(left, right),
+      top: Math.min(top, bottom),
+      bottom: Math.max(top, bottom),
+    };
+  }
+
+  /**
+   * 落点在这件家具的【可点区域】里吗?
+   *
+   * 有 hitRect -> 按热区矩形判 (furnitureHitRectWorld);
+   * 没有 hitRect -> 按 solid 遮罩判 (furniturePointIsSolid, 行为不变)。
+   */
+  furniturePointIsInteractive(state, worldPoint, sprite) {
+    if (!worldPoint) return true;
+    const rect = this.furnitureHitRectWorld(state, sprite);
+    if (rect) {
+      return worldPoint.x >= rect.left && worldPoint.x <= rect.right
+        && worldPoint.y >= rect.top && worldPoint.y <= rect.bottom;
+    }
+    return this.furniturePointIsSolid(state, worldPoint);
   }
 
   loadSavedLayout() {
