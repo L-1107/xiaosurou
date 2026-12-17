@@ -399,6 +399,9 @@
         return;
       }
 
+      // 🆕 2026-12-17 聊天文件: 输入栏的「发送文件」按钮跟着这个会话的开关走
+      window.ChatFiles?.sync(chat);
+
       await recoverStaleAiGenerationMessages(chat);
 
     exitSelectionMode();
@@ -1162,7 +1165,11 @@
 
     let rawContent = msg.content;
 
-    if (typeof rawContent === 'string' && rawContent.trim().startsWith('<') && rawContent.trim().endsWith('>')) {
+    // 🆕 2026-12-17 聊天文件: 正文不走 markdown, 由 ChatFiles.card 渲染成文件卡片
+    if (msg.type === 'file_message') {
+      bubble.classList.add('is-card-like', 'is-file-message');
+      contentHtml = '';
+    } else if (typeof rawContent === 'string' && rawContent.trim().startsWith('<') && rawContent.trim().endsWith('>')) {
       contentHtml = rawContent;
       bubble.classList.add('is-raw-html');
     } else if (msg.type === 'offline_text' || msg.type === 'share_link' || msg.type === 'share_card' || msg.type === 'location_share' || msg.type === 'ai_image' || msg.type === 'user_photo' || msg.type === 'voice_message' || msg.type === 'transfer' || msg.type === 'waimai_request' || msg.type === 'waimai_order' || msg.type === 'red_packet' || msg.type === 'poll' || msg.type === 'gift' || msg.type === 'realimag' || msg.type === 'naiimag' || msg.type === 'googleimag' || msg.type === 'openaiimag' || msg.type === 'kinship_request' || msg.type === 'forwarded_email' || msg.type === 'reddit_share' || msg.type === 'playlist_share' || msg.type === 'couple_invite' || msg.type === 'couple_invite_response') {
@@ -1331,6 +1338,10 @@
         bubble.classList.add('is-realimag', 'is-card-like');
         const realImageAlt = msg.type === 'openaiimag' ? 'OpenAI兼容图片分享' : 'Google Imagen图片分享';
         const realImageTitleFallback = msg.type === 'openaiimag' ? 'OpenAI兼容生成' : 'Google Imagen生成';
+        // 🆕 2026-12-17 垫图生图: 这张是拿用户发的那张图改的 → 加个角标
+        const referenceTag = msg.usedReference
+          ? '<div class="realimag-reference-tag">基于你发的那张图改的</div>'
+          : '';
         contentHtml = `
                         <div class="nai-image-wrapper">
                             <img src="${msg.imageUrl}" class="realimag-image" alt="${realImageAlt}" loading="lazy" onerror="this.src='https://i.postimg.cc/KYr2qRCK/1.jpg'; this.alt='图片加载失败';" title="${msg.fullPrompt || msg.prompt || realImageTitleFallback}">
@@ -1351,6 +1362,7 @@
                                     </svg>
                                 </button>
                             </div>
+                            ${referenceTag}
                         </div>
                     `;
       } else if (msg.type === 'voice_message') {
@@ -1828,6 +1840,9 @@
                     ${contentHtml}
                 </div>
             `;
+
+    // 🆕 2026-12-17 聊天文件: 把文件卡片挂进气泡的 .content 里 (上面 contentHtml 是空的)
+    if (msg.type === 'file_message') window.ChatFiles?.card(bubble, msg);
 
     const quotedMessageEl = bubble.querySelector('.quoted-message');
     if (quotedMessageEl) {

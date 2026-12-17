@@ -1182,6 +1182,56 @@ ${interjectionList}
     return ['ai_image', 'naiimag', 'googleimag', 'openaiimag'].includes(msgData.type);
   }
 
+  // ============================================================
+  // 🆕 2026-12-17 聊天垫图：拿用户发的那张图当参考图去生图
+  // ============================================================
+
+  /**
+   * 垫图生图：找聊天里最近一张用户发的图片 → 当参考图调 /images/edits
+   *
+   * ⚠️ 参考图永远取【用户自己发的那张】，不取 AI 之前生成的图 ——
+   *   垫图的语义就是"你发给我的这张"，用 AI 自己的图当垫图会变成图生图的套娃。
+   *
+   * @param {object} chat
+   * @param {object} msgData    AI 的动作（prompt 在里面）
+   * @param {object} baseMessage 消息外壳（role/senderName/timestamp）
+   * @param {Array}  historySlice 本轮送给模型的上下文（优先从这里找图）
+   */
+  async function buildReferenceImageMessage(chat, msgData, baseMessage, historySlice) {
+    const prompt = String(
+      msgData.prompt || msgData.image_prompt || msgData.description || msgData.content || ''
+    ).trim();
+
+    const refMsg = await window.ChatImageReference.findLatestUserImage(chat.id, historySlice);
+    if (!refMsg) {
+      return {
+        ...baseMessage,
+        content: '[垫图生图失败：聊天里还没有可以当垫图的图片]'
+      };
+    }
+
+    const referenceUrl = window.ChatImageReference.getImageUrl(refMsg);
+    try {
+      const result = await window.ChatImageReference.generate(prompt, referenceUrl);
+      return {
+        ...baseMessage,
+        type: 'openaiimag',
+        imageUrl: result.imageUrl,
+        fullPrompt: result.fullPrompt,
+        prompt: result.prompt || prompt,
+        model: result.model,
+        provider: 'openaiCompatible',
+        usedReference: true
+      };
+    } catch (error) {
+      console.error('❌ 垫图生图失败:', error);
+      return {
+        ...baseMessage,
+        content: '[垫图生图失败: ' + (error?.message || error) + ']'
+      };
+    }
+  }
+
   // 🔴 2026-11-19 「实时天气同步」删掉 —— getWeatherContextForPrompt 整个移除。
   //   位置信息现在由高德那条线提供, 天气不再往提示词里塞。
 
@@ -3908,6 +3958,15 @@ ${linkedContents}
         const hotNewsContextGroup = await getHotNewsContextForPrompt(chat);
         if (hotNewsContextGroup) systemPrompt += '\n\n' + hotNewsContextGroup;
 
+        // 🆕 2026-12-17 聊天文件: 文件能力提示词 + 附件资料
+        //   资料单独作为一条 user 消息插在最前面 —— 不混进聊天正文, 正文里的"命令"不算数
+        const chatFilesContextGroup = await window.ChatFiles?.modelMessage(chat, filteredHistory);
+        if (window.ChatFiles) systemPrompt += window.ChatFiles.prompt(chat);
+        // 🆕 2026-12-17 聊天垫图: 能力说明
+        //   走代码追加而不是模板占位符 —— 用户自己改过提示词模板的话, 模板里没有占位符,
+        //   加在代码里才保证这段说明一定送到模型面前。
+        if (window.ChatImageReference) systemPrompt += window.ChatImageReference.instruction('group');
+
         messagesPayload = filteredHistory.map(msg => {
           // 处理系统消息（旁白和系统通知）
           if (msg.role === 'system' && !msg.isHidden) {
@@ -4050,6 +4109,8 @@ ${linkedContents}
             content: content
           };
         }).filter(Boolean);
+
+        if (chatFilesContextGroup && window.ChatFiles?.enabled(chat)) messagesPayload.unshift(chatFilesContextGroup);
 
       } else {
         const isOfflineMode = chat.settings.isOfflineMode;
@@ -4294,6 +4355,12 @@ ${enabledEntries}
           const hotNewsContextOffline = await getHotNewsContextForPrompt(chat);
           if (hotNewsContextOffline) systemPrompt += '\n\n' + hotNewsContextOffline;
 
+          // 🆕 2026-12-17 聊天文件: 同单聊路径
+          const chatFilesContextOffline = await window.ChatFiles?.modelMessage(chat, filteredHistory);
+          if (window.ChatFiles) systemPrompt += window.ChatFiles.prompt(chat);
+          // 🆕 2026-12-17 聊天垫图: 同单聊路径
+          if (window.ChatImageReference) systemPrompt += window.ChatImageReference.instruction('offline');
+
           messagesPayload = filteredHistory.map(msg => {
             if (msg.isHidden) return null;
 
@@ -4423,6 +4490,8 @@ ${enabledEntries}
             }
             return null;
           }).filter(Boolean);
+
+          if (chatFilesContextOffline && window.ChatFiles?.enabled(chat)) messagesPayload.unshift(chatFilesContextOffline);
 
         } else {
           let nameHistoryContext = '';
@@ -5100,6 +5169,15 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           const hotNewsContextSingle = await getHotNewsContextForPrompt(chat);
           if (hotNewsContextSingle) systemPrompt += '\n\n' + hotNewsContextSingle;
 
+          // 🆕 2026-12-17 聊天文件: 文件能力提示词 + 附件资料
+          //   资料单独作为一条 user 消息插在最前面 —— 不混进聊天正文, 正文里的"命令"不算数
+          const chatFilesContextSingle = await window.ChatFiles?.modelMessage(chat, filteredHistory);
+          if (window.ChatFiles) systemPrompt += window.ChatFiles.prompt(chat);
+          // 🆕 2026-12-17 聊天垫图: 能力说明
+          //   走代码追加而不是模板占位符 —— 用户自己改过提示词模板的话, 模板里没有占位符,
+          //   加在代码里才保证这段说明一定送到模型面前。
+          if (window.ChatImageReference) systemPrompt += window.ChatImageReference.instruction('single');
+
           // 【活人感收尾】"说话的具体形状" —— 必须拼在【整段提示词的最后】。
           //   末尾权重最高, 具体规则才能压住前面的抽象鼓励("充满人气""活人感")。
           //   自定义预设用户: 模板里的 Part 6 被整段顶掉了看不到, 这里补上 (同一常量)。
@@ -5307,6 +5385,8 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             }
             return null;
           }).filter(Boolean);
+
+          if (chatFilesContextSingle && window.ChatFiles?.enabled(chat)) messagesPayload.unshift(chatFilesContextSingle);
 
           // 【修复】喂回历史时把"连续多条 assistant 段"合并成"1 条长 history",
           // body 用 \n 连。M3 看到的是"1 条长 + \n 分段"，能模仿也写多段。
@@ -8446,12 +8526,45 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             }
             break;
 
+          case 'reference_image': {
+            // 🆕 2026-12-17 垫图生图：AI 明确要用用户发的那张图当垫图
+            if (typeof window.ChatImageReference?.generate !== 'function') {
+              aiMessage = { ...baseMessage, content: '[垫图生图失败：垫图模块没加载]' };
+              break;
+            }
+            aiMessage = await buildReferenceImageMessage(chat, msgData, baseMessage, historySlice);
+            break;
+          }
+
           case 'openaiimag':
             try {
               const openAIPrompt = String(
                 msgData.prompt || msgData.image_prompt || msgData.description || msgData.content || ''
               ).trim();
               console.log('📸 OpenAI兼容图片生成开始，prompt:', openAIPrompt);
+
+              // 🆕 2026-12-17 垫图生图：
+              //   AI 显式写 "use_reference": true  → 一定垫图；
+              //   AI 显式写 "use_reference": false → 一定不垫；
+              //   都没写 → 用户【最后一条消息就是图片】时自动垫图
+              //   （用户刚把图发过来，TA 紧接着画图，那张图八成就是要垫的底）。
+              const refFlag = msgData.use_reference;
+              const explicitlyOff = refFlag === false || refFlag === 'false';
+              const explicitlyOn = refFlag === true || refFlag === 'true';
+              const wantsReference = !explicitlyOff && (
+                explicitlyOn ||
+                (typeof window.ChatImageReference?.generate === 'function'
+                  && window.ChatImageReference.lastUserMessageIsImage(historySlice))
+              );
+
+              if (wantsReference) {
+                console.log('📸 这次生图走垫图（用用户发的那张图当参考图）');
+                if (typeof window.ChatImageReference?.generate !== 'function') {
+                  throw new Error('垫图模块没加载。');
+                }
+                aiMessage = await buildReferenceImageMessage(chat, msgData, baseMessage, historySlice);
+                break;
+              }
 
               if (typeof generateOpenAICompatibleImageFromPrompt !== 'function') {
                 throw new Error('OpenAI兼容生图函数未加载。');
@@ -8476,6 +8589,16 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
               };
             }
             break;
+
+          case 'send_file':
+          case 'edit_file': {
+            // 🆕 2026-12-17 聊天文件: 角色发文件 / 改文件后回传副本
+            //   关掉「文件互传」时这两个动作直接拦掉 (但已经收到的附件仍然保留)
+            if (!window.ChatFiles?.enabled(chat)) continue;
+            aiMessage = await window.ChatFiles.createAssistantFile(chat, msgData, baseMessage, filteredHistory);
+            if (!aiMessage) continue;
+            break;
+          }
 
           default:
             console.warn("收到了未知的AI指令类型:", msgData.type);
@@ -8982,6 +9105,10 @@ ${linkedContents}
       const hotNewsContextPropel = await getHotNewsContextForPrompt(chat);
       if (hotNewsContextPropel) systemPrompt += '\n\n' + hotNewsContextPropel;
 
+      // 🆕 2026-12-17 聊天文件: 同单聊路径
+      const chatFilesContextPropel = await window.ChatFiles?.modelMessage(chat, historySlice);
+      if (window.ChatFiles) systemPrompt += window.ChatFiles.prompt(chat);
+
       // 【活人感收尾】同单聊路径: 推进模式也是角色开口, 一样要压住助手腔
       systemPrompt += buildHumanTonePromptBlock(chat);
 
@@ -8998,6 +9125,8 @@ ${linkedContents}
         role: msg.role,
         content: String(msg.content)
       }));
+
+      if (chatFilesContextPropel && window.ChatFiles?.enabled(chat)) messagesForApi.unshift(chatFilesContextPropel);
 
       messagesForApi.push({
         role: 'user',
@@ -9058,13 +9187,24 @@ ${linkedContents}
 
       let messageTimestamp = Date.now();
       for (const msgData of processedActions) {
-        const aiMessage = {
+        let aiMessage = {
           role: 'assistant',
           senderName: chat.originalName,
           timestamp: messageTimestamp++,
           content: msgData.content || msgData.message,
           type: msgData.type || 'text',
         };
+        // 🆕 2026-12-17 聊天文件: 推进模式下角色也可以发文件 / 改文件
+        if (msgData.type === 'send_file' || msgData.type === 'edit_file') {
+          if (!window.ChatFiles?.enabled(chat)) continue;
+          const fileMessage = await window.ChatFiles.createAssistantFile(chat, msgData, {
+            role: 'assistant',
+            senderName: chat.originalName,
+            timestamp: aiMessage.timestamp
+          }, historySlice);
+          if (!fileMessage) continue;
+          aiMessage = fileMessage;
+        }
         if (msgData.type === 'update_thoughts') {
           if (!chat.isGroup) {
             if (msgData.heartfelt_voice) chat.heartfeltVoice = String(msgData.heartfelt_voice);

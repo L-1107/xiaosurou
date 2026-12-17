@@ -3489,6 +3489,10 @@ window.initEventBindingsA = async function(state, db) {
         if (dynamicCurrencyGroup) dynamicCurrencyGroup.style.display = 'none';
       }
 
+      // 🆕 2026-12-17 聊天文件: 「文件互传」开关 (单聊/群聊都支持)
+      const chatFilesToggle = document.getElementById('enable-chat-files-toggle');
+      if (chatFilesToggle) chatFilesToggle.checked = chat.settings.enableChatFiles === true;
+
       document.getElementById('my-persona').value = chat.settings.myPersona;
       document.getElementById('my-avatar-preview').src = chat.settings.myAvatar || (isGroup ? defaultMyGroupAvatar : defaultAvatar);
       document.getElementById('max-memory').value = chat.settings.maxMemory;
@@ -4268,6 +4272,13 @@ window.initEventBindingsA = async function(state, db) {
       const dynamicCurrencySwitch = document.getElementById('dynamic-currency-transfer-switch');
       if (dynamicCurrencySwitch) {
         chat.settings.enableDynamicCurrency = dynamicCurrencySwitch.checked;
+      }
+
+      // 🆕 2026-12-17 聊天文件: 保存「文件互传」开关, 并立刻同步输入栏上的文件按钮
+      const chatFilesToggle = document.getElementById('enable-chat-files-toggle');
+      if (chatFilesToggle) {
+        chat.settings.enableChatFiles = chatFilesToggle.checked;
+        window.ChatFiles?.sync(chat);
       }
 
       const selectedThemeRadio = document.querySelector('input[name="theme-select"]:checked');

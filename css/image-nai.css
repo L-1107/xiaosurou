@@ -27,6 +27,24 @@
                -webkit-backdrop-filter: none;
            }
 
+           /* 🆕 2026-12-17 垫图生图: 这张图是用用户发的那张改的, 给个角标 */
+           .realimag-reference-tag {
+               display: inline-block;
+               margin-top: 4px;
+               padding: 2px 8px;
+               font-size: 11px;
+               line-height: 1.6;
+               color: var(--text-secondary, #888);
+               background: rgba(0, 0, 0, 0.04);
+               border-radius: 8px;
+               white-space: nowrap;
+           }
+
+           #phone-screen.dark-mode .realimag-reference-tag {
+               color: rgba(255, 255, 255, 0.7);
+               background: rgba(255, 255, 255, 0.08);
+           }
+
            .voice-message-body {
                display: flex;
                align-items: center;

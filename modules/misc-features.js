@@ -2966,6 +2966,8 @@
 
   const DEFAULT_BUTTON_ORDER = [
     'open-sticker-panel-btn', 'upload-image-btn',
+    // 🆕 2026-12-17 聊天文件: 「发送文件」按钮 (默认隐藏, 开了「文件互传」才出现)
+    'send-file-btn',
     'transfer-btn', 'voice-record-btn', 'send-waimai-request-btn',
     'video-call-btn', 'group-video-call-btn', 'voice-call-btn', 'group-voice-call-btn', 'send-poll-btn',
     'share-link-btn', 'share-location-btn',

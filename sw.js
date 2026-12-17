@@ -4103,6 +4103,34 @@
 //     bedroom/initial-state.json 都在预缓存清单里。
 //   ?v= bump: room-sandbox/index.html 里 main.js pose91→pose92;
 //     main.js 里 RoomScene pose83→pose84; RoomScene 里 initial-state.json v=21→v=22。
+// v0.2.252.0 (2026-12-17): 聊天文件互传 —— 移植自 wq70/111 (EPhone) 的「聊天和群聊」文件功能。
+//   新增: modules/chat-file-formats.js (Word/Excel/ZIP/网页 读写) +
+//         modules/chat-file-messages.js (收发/预览/下载 + 给模型的文件资料) +
+//         css/chat-file-messages.css (文件卡片 + 预览弹窗)。
+//   改动: index.html (发送文件按钮 + 文件选择框 + 聊天详情里的「文件互传」开关)、
+//         modules/chat-interface.js (渲染文件卡片 + 输入栏按钮跟着开关走)、
+//         modules/ai-response.js (4 条 AI 路径注入文件提示词/附件资料 + send_file/edit_file 动作)、
+//         modules/ai-group.js (后台独立行动也能收发文件)、
+//         modules/init-event-bindingsA.js (开关的读取与保存)、
+//         modules/misc-features.js (按钮顺序清单里登记 send-file-btn)。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己在预缓存清单里且走 cache-first,
+//     不 bump 的话 SW 一直吐旧 index.html -> 新加的 script/link 标签根本不生效。
+//   ?v= bump: modules/chat-interface.js 0.0.42→0.0.43、modules/ai-response.js 0.0.82→0.0.83、
+//     modules/init-event-bindingsA.js 0.0.62→0.0.63、modules/misc-features.js 0.0.47→0.0.48。
+//   (2026-12-17 推送前补: modules/ai-group.js 也改了 后台独立行动收发文件 -> ?v= 0.0.54→0.0.55)
+// v0.2.253.0 (2026-12-17): 聊天垫图生图 —— 拿用户发的那张图当参考图去生图。
+//   新增: modules/chat-image-reference.js (找最近那张用户图 + 转 Blob + 调 /images/edits + 给模型的能力说明)。
+//     走的是宠物每天垫图生新衣服同一条路 (POST {baseUrl}/images/edits, multipart, image[]),
+//     但不裁方、不透明底 —— 聊天垫图要保留用户自己照片的构图。
+//   改动: index.html (引入新模块)、
+//     modules/ai-response.js (能力说明追加到 systemPrompt + reference_image 动作 +
+//       openaiimag 动作支持 use_reference; 用户最后一条消息就是图片时自动垫图)、
+//     modules/chat-interface.js (垫图生成的图加「基于你发的那张图改的」角标)、
+//     css/image-nai.css (角标样式)。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己在预缓存清单里且走 cache-first,
+//     不 bump 的话 SW 一直吐旧 index.html -> 新加的 script/link 标签根本不生效。
+//   ?v= bump: modules/chat-interface.js 0.0.43→0.0.44、modules/ai-response.js 0.0.83→0.0.84、
+//     css/image-nai.css 0.0.36→0.0.37。
 // v0.2.254.0 (2026-12-17): 花园小屋「隔空喊话也能动」——
 //   症状: 用户报「我在客厅喊他从浴室出来, 他能看见我的话, 回的话只能出现在主聊天框,
 //          也不能从浴室出来」; 「不同房间看不见话就算了, 但我想让我在客厅喊他从浴室出来,

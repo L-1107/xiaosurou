@@ -784,6 +784,11 @@ ${qzoneStickerGuide}
         ${dynamicContext}
 `;
 
+    // 🆕 2026-12-17 聊天文件: 后台独立行动也能收发文件
+    //   资料单独作为一条 user 消息 (插在 system 之后), 不混进聊天正文
+    const chatFilesContextInactive = await window.ChatFiles?.modelMessage(chat, filteredHistory);
+    if (window.ChatFiles) systemPrompt += window.ChatFiles.prompt(chat);
+
     const messagesPayload = [{
       role: 'system',
       content: systemPrompt
@@ -807,6 +812,7 @@ ${qzoneStickerGuide}
         role: 'user',
         content: `${systemPrompt}\n\n[系统指令：请根据你在上面读到的规则和以下最新信息，开始你的独立行动。]\n${dynamicContext}`
       }];
+      if (chatFilesContextInactive && window.ChatFiles?.enabled(chat)) messagesPayload.push(chatFilesContextInactive);
 
       console.log(`正在为后台活动发送API请求 ("${chat.name}")`);
 
@@ -912,6 +918,15 @@ ${qzoneStickerGuide}
           && document.getElementById('chat-interface-screen').classList.contains('active')
           && state.activeChatId === chatId);
         switch (action.type) {
+          case 'send_file':
+          case 'edit_file': {
+            // 🆕 2026-12-17 聊天文件: 后台独立行动时角色也可以发文件 / 改文件
+            //   关掉「文件互传」时这两个动作直接拦掉
+            if (!window.ChatFiles?.enabled(chat)) continue;
+            aiMessage = await window.ChatFiles.createAssistantFile(chat, action, baseMessage, filteredHistory);
+            if (!aiMessage) continue;
+            break;
+          }
           case 'qzone_delete_post': {
             const postIdToDelete = parseInt(action.postId);
             const postToDelete = await db.qzonePosts.get(postIdToDelete);

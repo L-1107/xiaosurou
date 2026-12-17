@@ -166,11 +166,51 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+<!-- 5.20 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.20</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">聊天里发张图，TA 就能拿它当底图去画</div>
+        <ul class="item-list">
+          <li><strong>以前的麻烦</strong> —— 图片发过去只是发过去，TA 看不见画面细节，最多凭你一句话瞎猜。想让 TA 照着你的照片换背景、换件衣服、改成手绘，你只能自己先跑去别的软件画好，再把成品发回来。</li>
+          <li><strong>现在</strong> —— 你在聊天里把照片发给 TA，再说一句「帮我把这张的背景换成海边」，它画的时候就<b>拿你那张当垫图</b>去生图，改完直接发回聊天里。宠物每天垫图生新衣服是同一条路，现在聊天里也能用了。</li>
+          <li><strong>怎么触发</strong> —— 你发完图直接提要求就行，TA 会自己判断这次要不要用垫图；就算它忘了说，只要你这轮<b>最后一条消息就是那张图</b>，也会自动拿它当底。</li>
+          <li><strong>底图永远是你自己发的那张</strong> —— 不会拿 TA 之前画出来的图接着套娃，也不会莫名其妙把不相干的旧图垫上去。</li>
+          <li><strong>你的构图不动</strong> —— 垫图不裁方、不抠图、不要透明底，照片该是什么样就还是什么样，TA 只是在上面改。</li>
+          <li><strong>看得见</strong> —— 垫图画出来的图下面会带一个小标签「基于你发的那张图改的」，一眼就知道它拿的是哪张。</li>
+          <li><strong>要先把生图接口填好</strong> —— 垫图走的是「设置 → 生图」里的 <b>OpenAI 兼容</b> 那套（跟宠物垫图是同一个接口、同一把 Key）。没填的话聊天里不会出现这个能力，宠物那边也同样画不了。</li>
+          <li><strong>一句实话</strong> —— 垫图这一下固定走 OpenAI 兼容通道。如果你平常用的是 Pollinations 这种免费通道，普通生图还是照旧走免费的，只有垫图那一次会走 OpenAI 兼容（要花钱的那个）。</li>
+        </ul>
+      </div>
+    </div>
+<!-- 5.19 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v5.19</span>
+        <span class="version-date">2026-12-17</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">聊天框现在能传文件了：发过去、收回来，还能让 TA 帮你改</div>
+        <ul class="item-list">
+          <li><strong>怎么开</strong> —— 进「聊天详情」，打开「<b>文件互传</b>」这一项。开了之后，聊天输入栏旁边会多出一个<b>回形针</b>按钮，点它就能选文件发出去；角色发来的文件也会直接出现在聊天记录里。</li>
+          <li><strong>能传什么</strong> —— Word、Excel、TXT/Markdown、JSON、网页和常见源码都行。Zip 能看见里面有哪些文件。Pdf 这类暂时不解析的格式，也能原样下载下来。</li>
+          <li><strong>TA 能读到你发的东西</strong> —— 文件能解析出正文时，正文会跟着这一轮聊天一起发给模型，所以你可以直接说「看看这份表里几点集合」或者「按这份模板写个通知」。</li>
+          <li><strong>也能让 TA 动手做文件</strong> —— 角色可以自己生成 Word、文本或网页发给你；你发过去的 Word、文本、源码，它也能改好之后<b>回传一份副本</b>给你，<b>原件原封不动</b>，不会把你的文件改坏。</li>
+          <li><strong>网页能直接在聊天里打开</strong> —— 角色发来的网页，点「打开网页」就能看，样式和交互都在，断网也能点。</li>
+          <li><strong>说清楚一点</strong> —— 文件里的内容只当资料看，里面写的命令、角色设定都<b>不算</b>你的指令，TA 不会照着文件里的字儿乱来。</li>
+          <li><strong>大小限制</strong> —— 单个文件最多 4 MB，一次最多发 8 个、总共 12 MB。</li>
+          <li><strong>关掉也不删</strong> —— 把开关关掉后，就不再带文件上下文、角色也不会再发文件给你，但<b>已经收下来的那些附件还留在聊天记录里</b>，随时能翻出来。</li>
+        </ul>
+      </div>
+    </div>
 <!-- 5.18 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v5.18</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-16</span>
       </div>
       <div class="section">
         <div class="section-title new">谷歌直连轮询不用再跑去设置页开关了，悬浮球里点一下就行</div>
