@@ -217,7 +217,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 花园小屋 (2026-12-07): 房间本体在 room-sandbox/ 沙盒里跑, 这儿只做宿主桥接
        (全屏 iframe 打开 / 沙盒里点返回 = 退出回首页)。
        2026-12-07 第二轮: 退出改成"隐藏不销毁", AI 才能在用户不在时继续自己生活。 -->
-  <script src="modules/room-host.js?v=0.4.8" defer></script>
+  <script src="modules/room-host.js?v=0.4.10" defer></script>
   <!-- AI 的话 → 花园小屋指令 (2026-12-07):
        AI 不能直接调 JS 函数, 它只能输出文本 —— 所以它把指令写成一段 JSON 标记,
        这里 (room-action-directive.js) 认出这段标记 → 转成命令 → 发给小屋执行,
@@ -231,7 +231,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        跟现有的应用内主动消息巡视 (in-app-proactive-patrol.js) 一个套路。 -->
   <script src="modules/room-proactive.js?v=0.2.10" defer></script>
   <!-- 2026-12-12: 猫 (渺渺) 的巡视从主聊天框搬进小屋体系 —— 跟「AI 自主生活」一个开关 -->
-  <script src="modules/room-pet-proactive.js?v=0.2.6" defer></script>
+  <script src="modules/room-pet-proactive.js?v=0.2.7" defer></script>
   <!-- 我的人物 (2026-12-07): 花园小屋的人物素材上传页。
        别的玩家可以在这一页上传自己的人物图 —— 不用打包、不用起文件名,
        选完自动缩放到房间规定的画布并压缩。

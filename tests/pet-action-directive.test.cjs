@@ -172,8 +172,14 @@ const arSrc = read('modules/ai-response.js');
 
 check('applyEmbeddedPetActions 存在', arSrc.indexOf('function applyEmbeddedPetActions(') >= 0);
 check('parseAiResponseRaw 存在', arSrc.indexOf('function parseAiResponseRaw(') >= 0);
+// 2026-12-17: 这条断言的正则原来只认【一层】包装 (pet_action),
+//   但 b20c05d (2026-12-07「花园小屋接入 330」) 又在外面套了一层 room_action:
+//       return applyEmbeddedRoomActions(applyEmbeddedPetActions(parseAiResponseRaw(content)));
+//   正则没跟着更新 -> 从 12-07 起就一直失败 (跟最近的改动无关)。
+//   现在放宽成【一层 / 两层都认】; 断言的意思不变:
+//   parseAiResponse 必须是包装版, 而且包装里必须调 applyEmbeddedPetActions。
 check('parseAiResponse 是包装版',
-  /function parseAiResponse\(content\)\s*\{\s*return applyEmbeddedPetActions\(parseAiResponseRaw\(content\)\);\s*\}/.test(arSrc));
+  /function parseAiResponse\(content\)\s*\{\s*return (?:applyEmbeddedRoomActions\(\s*)?applyEmbeddedPetActions\(parseAiResponseRaw\(content\)\)(\s*\))?\s*;\s*\}/.test(arSrc));
 
 // 把 applyEmbeddedPetActions 从源码里抠出来, 在沙盒里跑真实逻辑
 function extractFunction(code, name) {

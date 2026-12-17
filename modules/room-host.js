@@ -660,7 +660,7 @@
    *   gardenRoomContext     → 情景 (Part 2): 我住哪、屋里有啥
    *   gardenRoomActionRules → 能力 (Part 3): 我能下什么指令、怎么写
    */
-  function buildSceneContext(describe, state, identity, roomOpen, houseMap) {
+  function buildSceneContext(describe, state, identity, roomOpen, houseMap, userPresent) {
     var lines = [];
     lines.push('');
     lines.push('# 花园小屋');
@@ -719,7 +719,13 @@
       var ownerRoom = ROOM_LABELS[owner.current_room] || owner.current_room || '';
       var ownerPos = owner.position || null;
       var ownerDoing = describeOwnerDoing(owner, furnIndex);
-      if (ownerRoom) {
+      // 2026-12-17: 用户不在小屋里时【不报坐标】——
+      //   退出小屋只是把 iframe 藏到屏幕外 (沙盒照跑), 你的小人还停在原地 →
+      //   不管的话他一直以为你人还站在客厅 (主 API + 后台副API 都被骗)。
+      //   实测见 _reports/probe_owner_away.mjs。
+      if (userPresent === false) {
+        lines.push('- 「' + (identity.owner.name || '用户') + '」这会儿不在屋里（在 330 的聊天框里跟你说话）。');
+      } else if (ownerRoom) {
         lines.push('- 「' + (identity.owner.name || '用户') + '」现在在**' + ownerRoom + '**'
           + (ownerPos && ownerPos.x != null
             ? '，格子 (x=' + ownerPos.x + ', y=' + ownerPos.y + ')'
@@ -904,7 +910,7 @@
           if (hm && hm.ok && hm.state && Array.isArray(hm.state.rooms)) houseMap = hm.state.rooms;
         } catch (e) { /* ignore */ }
       }
-      cachedContext = buildSceneContext(describe, state, identity, open, houseMap);
+      cachedContext = buildSceneContext(describe, state, identity, open, houseMap, visible);
       cachedRulesEnabled = open;
       cachedContextAt = Date.now();
       cachedSceneSignature = sceneSignature(describe, state);
@@ -1244,12 +1250,57 @@
   var COMPANION_GO_WORDS = /(去|到|回|过来|过去|走进|出来|出去|溜|跑|钻|回屋)/;
 
   /**
+   * 「出来 / 出去 / 离开 / 走出」—— 【出口】语义。
+   *
+   * ⚠️ 房名跟着它出现时, 房名是【他现在的位置】(来源), 不是要去的地方:
+   *   「从浴室出来」= 离开浴室; 「你在浴室干嘛呢, 出来一下」= 从浴室出来。
+   *   2026-12-17 用户报「我在客厅喊他从浴室出来, 他出不来」—— 就是这里判反了。
+   */
+  var COMPANION_EXIT_WORDS = /(出来|出去|离开|走出)/;
+
+  /** 房名【前面】这些字 -> 那个房是【来源】(他现在待在那儿)。 */
+  var COMPANION_SOURCE_PREFIX = /(从|在|离开|走出|待在|窝在|蹲在)\s*$/;
+
+  /** 房名【后面】这些字 -> 那个房是【来源】(他在那房里)。 */
+  var COMPANION_SOURCE_SUFFIX = /^(里|中|内|当中|里面|内面)/;
+
+  /** 房名【前面】这些字 -> 那个房是【目的地】。 */
+  var COMPANION_DEST_PREFIX = /(去|到|回|进)\s*$/;
+
+  /**
    * 看用户这句话里有没有「让他去哪」。
    *
    * @param {string} text 用户原话
    * @param {object} state 屋子状态 (用来找用户现在在哪间房)
    * @returns {object|null} { kind:'enter', roomId, label }
    */
+  /**
+   * 把句子里出现的所有房名找出来 (带位置), 按在句子里出现的先后排。
+   *
+   * 【为什么不能只抓一个】老逻辑只抓第一个命中的房名, 而且抓的是
+   * 「COMPANION_ROOM_WORDS 表里的顺序」, 不是句子里出现的顺序 ——
+   * 「从浴室出来到客厅」里 浴室 排在 客厅 前面, 于是先抓到浴室, 客厅 根本没机会。
+   *
+   * @param {string} body 用户原话
+   * @returns {Array<{id:string, word:string, index:number, length:number}>}
+   */
+  function findCompanionRoomWords(body) {
+    var hits = [];
+    for (var r = 0; r < COMPANION_ROOM_WORDS.length; r++) {
+      var entry = COMPANION_ROOM_WORDS[r];
+      for (var w = 0; w < entry.words.length; w++) {
+        var word = entry.words[w];
+        var idx = body.indexOf(word);
+        while (idx >= 0) {
+          hits.push({ id: entry.id, word: word, index: idx, length: word.length });
+          idx = body.indexOf(word, idx + 1);
+        }
+      }
+    }
+    hits.sort(function (a, b) { return a.index - b.index; });
+    return hits;
+  }
+
   /**
    * 认出「让他去哪」—— 【同步】, 不需要屋子状态。
    *
@@ -1275,7 +1326,57 @@
       return { kind: 'enter', toOwner: true, label: '到你那儿' };
     }
 
-    // ② 有没有点名某间房
+    // ② 【出口】语义: 出来 / 出去 / 离开 / 走出
+    //
+    //   🔴 2026-12-17 用户报: 「我在客厅喊他从浴室出来, 他出不来」。
+    //      老逻辑是「先抓房名, 再看动词」→ 命中「浴室」+ 动词里有「出来」
+    //      → 判成【去浴室】→ 他本来就在浴室 → 原地不动。
+    //      用户看到的现象就是「他不能从浴室出来」。
+    //      房名在出口词【前面】时, 那个房是【他现在待的地方】(来源), 不是目的地。
+    //
+    //   判定:
+    //     · 带【从/在/离开/走出】前缀, 或后缀是【里/中/内】的房名 = 来源
+    //     · 出口词【后面】、或带【去/到/回/进】前缀的房名 = 目的地
+    //     · 「从浴室出来」        → 出来找我 (用户现在所在的那间房)
+    //     · 「从浴室出来到客厅」  → 去客厅 (目的地优先)
+    //     · 「出来」「出去一下」  → 回客厅 (老规矩, 没点名房间)
+    var exitMatch = body.match(COMPANION_EXIT_WORDS);
+    if (exitMatch) {
+      var exitAt = exitMatch.index;
+      var exitHits = findCompanionRoomWords(body);
+      var sourceRoom = null;
+      var destRoom = null;
+      for (var eh = 0; eh < exitHits.length; eh++) {
+        var hit = exitHits[eh];
+        var prefix = body.slice(Math.max(0, hit.index - 4), hit.index);
+        var suffix = body.slice(hit.index + hit.length, hit.index + hit.length + 2);
+        var isSource = COMPANION_SOURCE_PREFIX.test(prefix)
+          || COMPANION_SOURCE_SUFFIX.test(suffix);
+        if (isSource) {
+          if (!sourceRoom) sourceRoom = hit;
+          continue;
+        }
+        if (!destRoom && (COMPANION_DEST_PREFIX.test(prefix) || hit.index > exitAt)) {
+          destRoom = hit;
+        }
+      }
+      // 出口词【后面】又点了另一间房 → 「从浴室出来到客厅」= 去客厅
+      if (destRoom) {
+        return {
+          kind: 'enter',
+          roomId: destRoom.id,
+          label: '去' + (ROOM_LABELS[destRoom.id] || destRoom.id)
+        };
+      }
+      // 「从浴室出来」→ 出来找我 (用户现在所在的那间房; 不知道在哪就回客厅)
+      if (sourceRoom) {
+        return { kind: 'enter', toOwner: true, fallbackRoomId: 'home', label: '出来找你' };
+      }
+      // 句子里没点名房间 → 老规矩: 「出来 / 出去」= 回客厅
+      return { kind: 'enter', roomId: 'home', label: '回客厅' };
+    }
+
+    // ③ 有没有点名某间房
     var hitEntry = null;
     for (var r = 0; r < COMPANION_ROOM_WORDS.length; r++) {
       var entry = COMPANION_ROOM_WORDS[r];
@@ -1285,12 +1386,12 @@
       if (hitEntry) break;
     }
 
-    // ③ 「出来 / 出去 / 回屋」→ 回客厅 (反向房的主出口都是客厅)
-    if (!hitEntry && /(出来|出去|回客厅|回屋|回主屋)/.test(body)) {
+    // ④ 「回屋 / 回主屋」→ 回客厅 (反向房的主出口都是客厅)
+    if (!hitEntry && /(回屋|回主屋)/.test(body)) {
       return { kind: 'enter', roomId: 'home', label: '回客厅' };
     }
 
-    // ④ 「去花园 / 回卧室 / 到书房」→ 去那间房
+    // ⑤ 「去花园 / 回卧室 / 到书房」→ 去那间房
     if (hitEntry && COMPANION_GO_WORDS.test(body)) {
       return {
         kind: 'enter',
@@ -1316,6 +1417,13 @@
       if (chars[i] && chars[i].id === 'owner' && chars[i].current_room) {
         return { kind: 'enter', roomId: chars[i].current_room, label: cmd.label };
       }
+    }
+    // 不知道用户在哪间房 → 退到兜底房间, 别把整条命令丢掉。
+    //   2026-12-17: 「从浴室出来」在【用户不在小屋、只在小屋里喊过】时也得能动 ——
+    //     不知道他在哪间房, 但「出来」总有地方可去 (客厅是所有房间的出口)。
+    var fallbackRoom = cmd.fallbackRoomId || '';
+    if (fallbackRoom) {
+      return { kind: 'enter', roomId: fallbackRoom, label: cmd.label };
     }
     return null;   // 不知道用户在哪间房 → 不乱动
   }

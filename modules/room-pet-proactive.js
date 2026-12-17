@@ -381,11 +381,19 @@
     }
 
     // ② 屋里还有谁 + 在哪 (用户要「用户的位置都知道」)
+    //   2026-12-17: 用户不在小屋里时【不报他的坐标】——
+    //     退出小屋只是把 iframe 藏起来, 沙盒里的小人还停在原地 →
+    //     不管的话猫会一直以为主人在客厅, 跑去找他 (跟男娃那份同一个毛病)。
+    var userInRoom = roomVisible();
     var chars = (state && state.characters) || [];
     for (var i = 0; i < chars.length; i++) {
       var c = chars[i];
       if (!c || !c.id || c.id === 'pet') continue;
       var who = c.display_name || (c.id === 'owner' ? '家里人' : '屋里的另一个人');
+      if (c.id === 'owner' && !userInRoom) {
+        lines.push('- 「' + who + '」这会儿不在屋里（在 330 的聊天框里跟你们说话）。');
+        continue;
+      }
       var room = ROOM_LABEL[c.current_room] || c.current_room || '不知道在哪';
       var pos = c.position;
       lines.push('- 「' + who + '」现在在**' + room + '**'

@@ -4103,7 +4103,43 @@
 //     bedroom/initial-state.json 都在预缓存清单里。
 //   ?v= bump: room-sandbox/index.html 里 main.js pose91→pose92;
 //     main.js 里 RoomScene pose83→pose84; RoomScene 里 initial-state.json v=21→v=22。
-const CACHE_VERSION = 'v0.2.251.0';
+// v0.2.254.0 (2026-12-17): 花园小屋「隔空喊话也能动」——
+//   症状: 用户报「我在客厅喊他从浴室出来, 他能看见我的话, 回的话只能出现在主聊天框,
+//          也不能从浴室出来」; 「不同房间看不见话就算了, 但我想让我在客厅喊他从浴室出来,
+//          他能自己从浴室出来」。
+//   诊断 (探针 _reports/probe_shout_room.mjs 实测, 不是猜):
+//     ① AI 自己写的 room_action 【确实】作用到小屋了 (用户说「嗨」不是命令,
+//        只有 AI 写了 enter home, 男娃照样从浴室出来了) —— 「他写的话没作用在小屋」不成立。
+//     ② 规则层也认得「出来」「快出来」「过来」-> 男娃都能从浴室出来。
+//     ③ 【唯一的真 bug】: 「从浴室出来」被解析成 { roomId:'bathroom' } (=「去卫生间」)
+//        -> 他本来就在浴室 -> 原地不动 -> 用户看到的现象就是「他不能从浴室出来」。
+//        根因: 规则层是「先抓房名, 再看动词」—— 房名是【他现在待的地方】(来源),
+//        却被当成了【要去的地方】(目的地)。
+//   改法 (modules/room-host.js):
+//     · recognizeCompanionCommand: 加【出口】语义 (出来/出去/离开/走出) ——
+//       带【从/在/离开/走出】前缀的房 = 来源, 出口词【后面】的房 = 目的地;
+//       「从X出来」-> 出来找我 (用户所在那间房), 「从X出来到Y」-> 去 Y,
+//       「出来」「出去」(没点名房间) 仍回客厅, 「去X/回X/到X」仍去那间房。
+//     · parseCompanionCommand: 不知道用户在哪间房时, 「出来找我」兜底回客厅 (别整条丢掉)。
+//   ⚠️ CACHE_VERSION 必须 bump: modules/room-host.js 在预缓存清单里。
+//   ?v= bump: index.html 里 room-host.js 0.4.8->0.4.9 (下一批 v0.2.255.0 又接着到 0.4.10)。
+// v0.2.255.0 (2026-12-17): 花园小屋「你不在屋里时, 不再报你的坐标」——
+//   症状: 用户问「我离开小屋回主聊天框以后, 他知道我不在家了吗」
+//         +「那个跑后台的副API 还有我的小人的位置吗」。
+//   实测 (_reports/probe_owner_away.mjs, 抓的是主API / 后台副API 真实收到的请求体):
+//     ① 主 API 的 system prompt 里仍有「「用户」现在在**客厅**, 格子 (x=32, y=70)」,
+//        整份 prompt 搜「不在家 / 不在屋里 / 没进屋」全 false -> 他以为你人还站在客厅。
+//     ② 后台副API 的提示词里【同时】有「用户这会儿不在家, 屋里就你一个」
+//        和「「用户」现在在**客厅**, 格子 (x=32, y=70)」-> 自相矛盾。
+//   根因: 退出小屋 = iframe 隐藏【不销毁】, 沙盒照跑, 你的小人停在原地;
+//         buildSceneContext() 只看沙盒坐标, 不看 visible -> 坐标永远是退出前那一格。
+//   改法 (全在 modules/, 不碰沙盒):
+//     · room-host.js buildSceneContext(): 加 userPresent 参数; 用户不在小屋里时
+//       改成「这会儿不在屋里（在 330 的聊天框里跟你说话）」, 不给坐标。
+//     · room-pet-proactive.js petRoomContext(): 同样处理 (猫的自主巡视)。
+//   ?v= bump: index.html 里 room-host.js 0.4.9->0.4.10, room-pet-proactive.js 0.2.6->0.2.7。
+//   ⚠️ CACHE_VERSION 必须 bump: 这两个模块都在预缓存清单里。
+const CACHE_VERSION = 'v0.2.255.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
