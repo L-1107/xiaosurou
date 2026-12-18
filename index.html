@@ -170,7 +170,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 聊天文件 (2026-12-17): 文件格式读写 + 收发/预览/下载 + 给模型的文件资料。
        两个模块都只定义 window.* 全局, 运行时才被调用, 排在 ai-response.js 前面即可。 -->
   <script src="modules/chat-file-formats.js?v=0.0.1" defer></script>
-  <script src="modules/chat-file-messages.js?v=0.0.1" defer></script>
+  <script src="modules/chat-file-messages.js?v=0.0.2" defer></script>
   <!-- 聊天垫图 (2026-12-17): 拿用户发的那张图当参考图去生图 (POST /images/edits)。
        和宠物每天垫图生新衣服同一条路, 但不裁方、不透明底。只定义 window.* 全局。 -->
   <script src="modules/chat-image-reference.js?v=0.0.1" defer></script>
@@ -199,7 +199,11 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/video-voice-call.js?v=0.0.91" defer></script>
   <script src="modules/message-actions.js?v=0.0.41" defer></script>
   <script src="modules/nai-imagen.js?v=0.0.37" defer></script>
-  <script src="modules/backup-import-export.js?v=0.0.40" defer></script>
+
+  <!-- 花园小屋备份 (2026-12-18): 小屋的位置/摆位/装扮表进备份。贴图不带 (用户拍板: 备份先做不带图的)。
+       不进 URLS_TO_CACHE, 跟 chat-file-*.js 同一个做法 —— 带 ?v= 走 network-first, 改了立刻生效。 -->
+  <script src="modules/room-backup.js?v=0.0.1" defer></script>
+  <script src="modules/backup-import-export.js?v=0.0.41" defer></script>
   <script src="modules/settings-presets.js?v=0.0.102" defer></script>
   <script src="modules/chat-settings-presets.js?v=0.0.37" defer></script>
   <!-- 🔴 2026-11-27 新增: 角色设置页「AI 后台活动」面板 UI -->
@@ -314,7 +318,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 事件绑定和功能（依赖 state, db） -->
   <script src="modules/init-event-bindingsA.js?v=0.0.63" defer></script>
   <script src="modules/init-event-bindingsB.js?v=0.0.51" defer></script>
-  <script src="modules/init-features.js?v=0.0.49" defer></script>
+  <script src="modules/init-features.js?v=0.0.50" defer></script>
   <!-- Cinema Room (v0.1.0, 2026-10-04 第一阶段): 家庭影院模块。
        旧「一起看电影」已于 2026-10-07 整体删除(代码+入口), 只保留本模块。
        Gemini 协议层仍是 live-client.js (与旧观影共用过, 现为影院独占)。
@@ -3885,7 +3889,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
         <line x1="9" y1="9" x2="9.01" y2="9"></line>
         <line x1="15" y1="9" x2="15.01" y2="9"></line>
     </svg>
-</button> <button id="send-file-btn" type="button" class="chat-action-icon-btn action-button" title="发送文件" aria-label="发送文件" hidden>
+</button> <button id="send-file-btn" type="button" class="chat-action-icon-btn action-button" title="发送文件" aria-label="发送文件">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l9.9-9.9a3.1 3.1 0 0 1 4.4 4.4L9.6 17a1.4 1.4 0 0 1-2-2l8.7-8.7"></path></svg>
   </button> <button id="upload-image-btn" class="chat-action-icon-btn action-button" title="上传图片"> <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M21 3.5H3C2.44772 3.5 2 3.94772 2 4.5V19.5C2 20.0523 2.44772 20.5 3 20.5H21C21.5523 20.5 22 20.0523 22 19.5V4.5C22 3.94772 21.5523 3.5 21 3.5Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>

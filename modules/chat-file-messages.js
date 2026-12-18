@@ -219,9 +219,36 @@
     }
   }
 
+  /**
+   * 快捷功能面板里的「文件」按钮 —— 【常驻显示】, 不跟开关走。
+   *
+   * ⚠️ 2026-12-18 用户反馈「怎么没见着回形针按钮」：
+   *   原来这个按钮是 hidden 的 (要开了「文件互传」才出现) → 用户根本找不到入口。
+   *   现在它是快捷功能面板里的固定一员, 跟「图片」「表情」一样, 一直都在。
+   *   「文件互传」开关管的是【角色那边能不能收发文件】, 不管入口在不在。
+   */
   function sync(chat = activeChat()) {
     const button = document.getElementById('send-file-btn');
-    if (button) button.hidden = !enabled(chat);
+    if (button) button.hidden = false;
+  }
+
+  /**
+   * 把这个会话的「文件互传」打开并落库。
+   *
+   * ⚠️ 用 messageStore.persistChatMeta 而不是 db.chats.put(chat)：
+   *   后者会把 chat.history 整段重新写进 messages 表，而消息 id 里带 index，
+   *   顺序一变就算另一条消息 —— 只改一个开关不该动消息表。
+   */
+  async function enableForChat(chat) {
+    if (!chat) return;
+    chat.settings = chat.settings || {};
+    chat.settings.enableChatFiles = true;
+    try {
+      if (window.messageStore?.persistChatMeta) await window.messageStore.persistChatMeta(chat);
+      else if (window.db?.chats?.put) await window.db.chats.put(chat);
+    } catch (error) {
+      console.warn('[聊天文件] 打开文件互传失败:', error);
+    }
   }
 
   /**
@@ -383,14 +410,22 @@
     let selectedChat;
     button.addEventListener('click', () => {
       selectedChat = activeChat();
-      if (enabled(selectedChat)) picker.click();
+      // ⚠️ 不看开关: 按钮常驻, 点了就选文件。
+      //   开关只决定【角色那边能不能收发】, 真发了文件再自动打开那个开关。
+      picker.click();
     });
     picker.addEventListener('change', async () => {
       const chat = selectedChat || activeChat();
       const files = Array.from(picker.files);
       picker.value = '';
       selectedChat = null;
-      if (!enabled(chat)) return;
+      if (!chat || !files.length) return;
+      // 用户真的把文件发出去了 → 这个会话的「文件互传」自动打开
+      //   (不然文件躺在聊天里, 角色那边却什么都看不见, 等于白发)
+      if (!enabled(chat)) {
+        await enableForChat(chat);
+        showToast('已打开文件互传，TA 现在能看见你发的文件了。');
+      }
       button.disabled = true;
       try { await sendSelected(chat, files); }
       catch (error) {

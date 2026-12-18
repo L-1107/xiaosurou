@@ -4181,7 +4181,37 @@
 //   ?v= bump: room-sandbox/room/main.js 里 RoomServiceClient.js store9->store10;
 //             room-sandbox/index.html 里 main.js pose92->pose93。
 //   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/ 在预缓存清单里 (cache-first, 不 bump 就发旧的)。
-const CACHE_VERSION = 'v0.2.256.0';
+// v0.2.257.0 (2026-12-18): 「发送文件」按钮改成快捷功能面板里的常驻入口 ——
+//   用户原话: 「我怎么没见着所谓的回形针按钮在哪? 我聊天框有美化, 你不要搞什么多余的按钮,
+//              发文件的按钮就加入聊天框下面那些快捷键面板里」。
+//   根因: ① 按钮写的是 hidden —— 要开了「文件互传」开关才出现, 用户根本找不到入口;
+//        ② 没登记进 modules/init-features.js 的快捷功能中文名表 → 在面板里是个没名字的图标块,
+//            跟旁边「图片」「表情」那排格格不入 (用户说"不要搞多余的按钮"就是嫌这个)。
+//   改法: ① 按钮不再 hidden, 固定待在 #chat-input-actions-top
+//          (就是「主聊天框下面的快捷功能」那一排 —— 用户 2026-12-09 加旅行社/花园小屋用的同一个位置);
+//        ② modules/init-features.js 的 LABELS 加 'send-file-btn': '文件', 图标下面显示中文名;
+//        ③ 「文件互传」开关改成【发第一个文件时自动打开】—— 不然文件发出去了角色却看不见, 等于白发;
+//           开关本身还在「聊天详情」里, 想关随时关 (它管角色能不能收发文件, 不管入口在不在)。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己在预缓存清单里且走 cache-first。
+//   ?v= bump: modules/chat-file-messages.js 0.0.1→0.0.2、modules/init-features.js 0.0.49→0.0.50。
+
+// v0.2.258.0 (2026-12-18): 花园小屋的状态进备份 ——
+//   · 新增 modules/room-backup.js: 打包/还原小屋那几份数据
+//     (localStorage 的 room-mcp-kit* 位置/摆位/槽位 + RoomCharacterDB 的 meta 表:
+//      三个名字 / 装扮表 / 在屋里调好的大小位置)。
+//   · 人物贴图【不带】(用户 2026-12-18 拍板:「备份先做不带图的」):
+//     贴图是二进制, 进 JSON 要转 base64 → 体积胀 4/3。项目里已有先例 ——
+//     影院「影片本体」不进备份 (backup-import-export.js:304-306 的原话:
+//     一部 24MB 的片子进 JSON 就是 32MB, 手机上导出会把内存打爆)。
+//   · 贴图没带不会炸: 沙盒 cloneOutfitFrames() 认不到记录就自动回落用【原装那张】,
+//     装扮表还在 (名字还在), 想用再上传一次即可。
+//   · ⚠️ 还原是【合并】不是清空: 故意没把 room-mcp-kit 加进 EXTRA_LOCALSTORAGE_PREFIXES ——
+//     那个数组导入时会【无条件先清】再恢复, 加进去的话导入任何一份旧备份都会把小屋状态清空。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己在预缓存清单里且走 cache-first。
+//   ?v= bump: modules/backup-import-export.js 0.0.40→0.0.41;
+//     新增 modules/room-backup.js 0.0.1 (新文件不进 URLS_TO_CACHE, 走网络)。
+
+const CACHE_VERSION = 'v0.2.258.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

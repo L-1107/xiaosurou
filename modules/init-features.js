@@ -2213,6 +2213,8 @@ window.initFeatures = function(state, db) {
         'open-cinema-sandbox-btn': '影院',
         'open-sticker-panel-btn': '表情',
         'upload-image-btn': '图片',
+        // 2026-12-18: 「发送文件」也是快捷功能面板里的固定入口 (图标下面的中文名)
+        'send-file-btn': '文件',
         'transfer-btn': '转账',
         'voice-record-btn': '语音',
         'send-waimai-request-btn': '外卖',

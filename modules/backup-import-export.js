@@ -583,6 +583,52 @@
     }
   }
 
+
+  /**
+   * 花园小屋的数据 (2026-12-18)
+   *
+   * ⚠️ 为什么要单独一套, 不能加进 EXTRA_LOCALSTORAGE_PREFIXES:
+   *   那个数组是「导出 + 清理 + 恢复」三合一用的 —— 导入时 clearExtraLocalStorage()
+   *   会【无条件先清】再恢复。一旦把 room-mcp-kit 加进去, 导入任何一份【旧备份】
+   *   (里面没有小屋数据) 都会把小屋状态清空, 而恢复阶段又没有东西可写回去 = 白丢。
+   *   → 小屋走这里: 只覆盖备份里有的键, 备份里没有的一个都不动 (合并)。
+   *
+   * 带走什么: localStorage 的 room-mcp-kit* (位置/摆位/槽位) + RoomCharacterDB 的 meta 表
+   *          (名字/装扮表/在屋里调好的大小位置)。贴图【不带】(用户 2026-12-18 拍板)。
+   */
+  async function exportRoomBackup() {
+    try {
+      if (!window.RoomBackup || typeof window.RoomBackup.exportBackupData !== 'function') {
+        console.warn('[备份] 小屋备份模块没加载, 小屋数据这次没带上');
+        return null;
+      }
+      return await window.RoomBackup.exportBackupData();
+    } catch (e) {
+      console.warn('[备份] 小屋数据导出失败（不影响其它数据）', e);
+      return null;
+    }
+  }
+
+  /** 还原小屋（备份里没这一节 = 老备份，跳过） */
+  async function importRoomBackup(section) {
+    if (!section) {
+      console.log('[备份] 备份中没有小屋数据（可能是旧版备份），已跳过');
+      return false;
+    }
+    if (!window.RoomBackup || typeof window.RoomBackup.importBackupData !== 'function') {
+      console.warn('[备份] 小屋备份模块没加载，小屋状态这次没能还原');
+      return false;
+    }
+    try {
+      const r = await window.RoomBackup.importBackupData(section);
+      console.log('[备份] 小屋数据已还原:', r);
+      return true;
+    } catch (e) {
+      console.warn('[备份] 小屋数据还原失败', e);
+      return false;
+    }
+  }
+
   async function exportBackup() {
     try {
       await runPreBackupImageMigration();
@@ -743,7 +789,10 @@
         localStorage: extraLocalStorage,
 
         // 宠物屋 (独立库 PetNestDB，主库备份扫不到，得单独带)
-        petNest: await exportPetNestBackup()
+        petNest: await exportPetNestBackup(),
+
+        // 花园小屋 (2026-12-18): 位置/摆位/装扮表 —— 贴图不带 (用户拍板)
+        room: await exportRoomBackup()
       });
 
       const blob = new Blob(
@@ -1058,6 +1107,9 @@
       // 4. 宠物屋 (独立库 PetNestDB，不在主库表里，得单独还原)
       await importPetNestBackup(backupData.petNest);
 
+      // 5. 花园小屋 (2026-12-18): 位置/摆位/装扮表 (贴图不带, 合并还原)
+      await importRoomBackup(backupData.room);
+
     } catch (error) {
 
       throw new Error(`数据库写入失败: ${error.message}`);
@@ -1160,6 +1212,7 @@
       'inventory': '物品清单',
       'emails': '邮件',
       'localStorage': '扩展设置（情侣空间/悬浮球/生图/MCP 等）',
+      'room': '花园小屋（人物位置/家具摆位/装扮表）',
       'petNest': '宠物屋（宠物 + 样貌图）'
     };
 
@@ -1174,6 +1227,12 @@
           const n = Array.isArray(backupDataContent[key].pets) ? backupDataContent[key].pets.length : 0;
           count = n;
           countText = `${n} 只宠物`;
+
+        } else if (key === 'room' && backupDataContent[key] && typeof backupDataContent[key] === 'object') {
+          const lsN = Object.keys(backupDataContent[key].localStorage || {}).length;
+          const metaN = Array.isArray(backupDataContent[key].meta) ? backupDataContent[key].meta.length : 0;
+          count = lsN + metaN;
+          countText = `${lsN} 个状态键 + ${metaN} 条名字/装扮`;
         } else if (key === 'localStorage' && typeof backupDataContent[key] === 'object') {
           count = Object.keys(backupDataContent[key]).length;
           countText = `${count} 个键`;
@@ -1337,6 +1396,7 @@
       'inventory': '物品清单',
       'emails': '邮件',
       'localStorage': '扩展设置（情侣空间/悬浮球/生图/MCP 等）',
+      'room': '花园小屋（人物位置/家具摆位/装扮表）',
       'petNest': '宠物屋（宠物 + 样貌图）'
     };
 
@@ -1353,6 +1413,12 @@
           count = n;
           countText = `${n} 只宠物`;
           isSingleObject = true; // 整库覆盖
+
+        } else if (key === 'room' && backupDataContent[key] && typeof backupDataContent[key] === 'object') {
+          const lsN = Object.keys(backupDataContent[key].localStorage || {}).length;
+          const metaN = Array.isArray(backupDataContent[key].meta) ? backupDataContent[key].meta.length : 0;
+          count = lsN + metaN;
+          countText = `${lsN} 个状态键 + ${metaN} 条名字/装扮`;
         } else if (key === 'localStorage' && typeof backupDataContent[key] === 'object') {
           count = Object.keys(backupDataContent[key]).length;
           countText = `${count} 个键`;
@@ -1454,12 +1520,17 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
         await importPetNestBackup(dataToMerge.petNest);
       }
 
+      // 花园小屋 (2026-12-18): 位置/摆位/装扮表 (贴图不带)
+      if (typesToMerge.includes('room')) {
+        await importRoomBackup(dataToMerge.room);
+      }
+
       // 🔴 影院立绘的 dataURL → Blob 要 await blob.arrayBuffer()，那不是 IDB 请求，
       //   在 Dexie 事务里 await 它会让事务提前提交。
       //   所以先在事务外面把二进制还原好，再进事务写库。
       const preparedRows = {};
       for (const type of typesToMerge) {
-        if (type === 'localStorage' || type === 'petNest') continue;
+        if (type === 'localStorage' || type === 'petNest' || type === 'room') continue;
         const rows = dataToMerge[type];
         if (!Array.isArray(rows) || rows.length === 0) continue;
         if (isCinemaSkipTable(type)) continue;   // 影片本体不进备份
@@ -1472,7 +1543,7 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
           // 跳过 localStorage，它已经在上面处理了
           if (type === 'localStorage') continue;
           // 宠物屋也是独立库，不在主库表里
-          if (type === 'petNest') continue;
+          if (type === 'petNest' || type === 'room') continue;
           // 影片本体 (cinemaBlobs) 不进备份 —— 直接丢掉，别把 {} 当文件写进去
           if (isCinemaSkipTable(type)) continue;
           
@@ -1609,6 +1680,9 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
 
       // 4. 宠物屋 (独立库 PetNestDB，不在主库表里，得单独还原)
       await importPetNestBackup(backupData.petNest);
+
+      // 5. 花园小屋 (2026-12-18): 位置/摆位/装扮表 (贴图不带, 合并还原)
+      await importRoomBackup(backupData.room);
       
     } catch (error) {
       throw new Error(`旧版备份数据写入数据库失败: ${error.message}`);
@@ -1881,6 +1955,13 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
         await writer.write(encoder.encode(JSON.stringify(petNestBackup)));
       }
 
+      // 花园小屋 (2026-12-18): 位置/摆位/装扮表 —— 贴图不带
+      const roomBackup = await exportRoomBackup();
+      if (roomBackup) {
+        await writer.write(encoder.encode(',\n"room": '));
+        await writer.write(encoder.encode(JSON.stringify(roomBackup)));
+      }
+
 
       await writer.write(encoder.encode('\n}\n}'));
 
@@ -1928,6 +2009,9 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
 
       // 宠物屋 (独立库 PetNestDB，主库备份扫不到，得单独带)
       backupData.data.petNest = await exportPetNestBackup();
+
+      // 花园小屋 (2026-12-18): 位置/摆位/装扮表 —— 贴图不带
+      backupData.data.room = await exportRoomBackup();
 
       const blob = new Blob(
         [JSON.stringify(backupData, null, 2)], {
